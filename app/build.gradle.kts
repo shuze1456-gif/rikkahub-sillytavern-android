@@ -1,4 +1,9 @@
 import com.android.build.api.dsl.Packaging
+import com.android.build.gradle.internal.signing.SigningInputs
+import com.android.build.gradle.internal.tasks.PackageBundleTask
+import com.android.build.gradle.internal.tasks.SigningReportTask
+import com.android.build.gradle.internal.tasks.ValidateSigningTask
+import com.android.build.gradle.internal.tasks.VariantTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.io.FileInputStream
@@ -187,6 +192,44 @@ chaquopy {
         extractPackages("docx", "pptx", "inflect")
     }
 }
+fun validateReleasePluginSigningFactor() {
+    // 插件解密密钥的派生因子之一：由签名口令做 HMAC，口令只存在于
+    // local.properties / CI secrets，不写入 APK 明文。APK 内只保留 HMAC 结果，
+    // 缺少口令则无法反推出原始密钥材料。
+    val kdfProps = Properties().apply {
+        val f = rootProject.file("local.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
+    val signSecret = kdfProps.getProperty("keyPassword")
+        ?: kdfProps.getProperty("storePassword")
+        ?: ""
+    val kdfFactor = if (signSecret.isEmpty()) {
+        // 未配置签名口令（如 CI 未注入 secrets）：退化为占位值。
+        // 该分支构建出的包无法解密证书派生的插件，属预期行为。
+        logger.warn(
+            "[华灯] PLUGIN_KDF_FACTOR 降级为占位值：local.properties 缺少 " +
+            "keyPassword/storePassword，本次构建的 APK 无法解密 v2 加密插件。"
+        )
+        "NO_SIGNING_SECRET"
+    } else {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(
+            "hd.plugin.kdf.factor".toByteArray(), "HmacSHA256"))
+        mac.doFinal(signSecret.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+    // 注意：PLUGIN_KDF_FACTOR 不再写入 BuildConfig。
+    //
+    // 该常量会被编译成 dex 里的字符串字面量，任何 strings | grep 都能取出，
+    // 配合公开的签名证书即可完整复现密钥派生、解开插件载荷。
+    // 因子现由 libhdguard.so 在运行时供给（见 app/src/main/cpp/hdguard.c），
+    // 上面算出的 kdfFactor 仍用于校验 native 侧数据的一致性，但不进入 APK。
+    check(kdfFactor == HD_GUARD_EXPECTED_FACTOR) {
+        "[华灯] 签名口令推导出的因子与 libhdguard.so 内置值不一致。" +
+            "两者必须相同，否则 APK 无法解密 v2 插件。" +
+            "请重新生成 hdguard.c 中的 BLOB，或检查 local.properties 的签名口令。"
+    }
+}
+
 android {
     namespace = "me.rerere.rikkahub"
     compileSdk = 37
@@ -200,42 +243,6 @@ android {
         // 版本号在本地线（238）上递增，保证覆盖安装
         versionCode = 253
         versionName = "3.3.1"
-
-        // 插件解密密钥的派生因子之一：由签名口令做 HMAC，口令只存在于
-        // local.properties / CI secrets，不写入 APK 明文。APK 内只保留 HMAC 结果，
-        // 缺少口令则无法反推出原始密钥材料。
-        val kdfProps = Properties().apply {
-            val f = rootProject.file("local.properties")
-            if (f.exists()) f.inputStream().use { load(it) }
-        }
-        val signSecret = kdfProps.getProperty("keyPassword")
-            ?: kdfProps.getProperty("storePassword")
-            ?: ""
-        val kdfFactor = if (signSecret.isEmpty()) {
-            // 未配置签名口令（如 CI 未注入 secrets）：退化为占位值。
-            // 该分支构建出的包无法解密证书派生的插件，属预期行为。
-            logger.warn(
-                "[华灯] PLUGIN_KDF_FACTOR 降级为占位值：local.properties 缺少 " +
-                "keyPassword/storePassword，本次构建的 APK 无法解密 v2 加密插件。"
-            )
-            "NO_SIGNING_SECRET"
-        } else {
-            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
-            mac.init(javax.crypto.spec.SecretKeySpec(
-                "hd.plugin.kdf.factor".toByteArray(), "HmacSHA256"))
-            mac.doFinal(signSecret.toByteArray()).joinToString("") { "%02x".format(it) }
-        }
-        // 注意：PLUGIN_KDF_FACTOR 不再写入 BuildConfig。
-        //
-        // 该常量会被编译成 dex 里的字符串字面量，任何 strings | grep 都能取出，
-        // 配合公开的签名证书即可完整复现密钥派生、解开插件载荷。
-        // 因子现由 libhdguard.so 在运行时供给（见 app/src/main/cpp/hdguard.c），
-        // 上面算出的 kdfFactor 仍用于校验 native 侧数据的一致性，但不进入 APK。
-        check(kdfFactor == HD_GUARD_EXPECTED_FACTOR) {
-            "[华灯] 签名口令推导出的因子与 libhdguard.so 内置值不一致。" +
-                "两者必须相同，否则 APK 无法解密 v2 插件。" +
-                "请重新生成 hdguard.c 中的 BLOB，或检查 local.properties 的签名口令。"
-        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -349,6 +356,34 @@ android {
         compilerOptions.optIn.add("kotlin.time.ExperimentalTime")
         compilerOptions.optIn.add("kotlinx.coroutines.ExperimentalCoroutinesApi")
         compilerOptions.optIn.add("androidx.navigation3.runtime.ExperimentalNavigation3Api")
+    }
+}
+
+// The public Variant API identifies the build type. PreBuild is shared with unit
+// tests, so use the actual packaging/signing tasks in the resolved graph, not
+// requested task-name strings (aliases and lifecycle tasks can select them).
+val protectedSigningVariants = mutableSetOf<String>()
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        if (variant.buildType != "debug") protectedSigningVariants += variant.name
+    }
+}
+val applicationProject = project
+gradle.taskGraph.whenReady {
+    val needsReleaseGuard = allTasks.any { task ->
+        if (task.project != applicationProject) return@any false
+        // AGP's report includes all signing variants, not just Debug.
+        task is SigningReportTask ||
+            ((task as? VariantTask)?.variantName in protectedSigningVariants &&
+                (task is SigningInputs || task is PackageBundleTask || task is ValidateSigningTask))
+    }
+    if (needsReleaseGuard) {
+        validateReleasePluginSigningFactor()
+        // This configuration-phase guard must rerun for every protected request.
+        // whenReady is not called when Gradle reuses a configuration-cache entry.
+        check(!gradle.startParameter.isConfigurationCacheRequested) {
+            "[华灯] Release 签名校验必须每次执行，请用 --no-configuration-cache 重试。"
+        }
     }
 }
 
