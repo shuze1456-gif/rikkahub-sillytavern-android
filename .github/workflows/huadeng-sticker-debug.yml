@@ -44,8 +44,10 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+          cmdline-tools-version: "17093898"
+          log-accepted-android-sdk-licenses: false
       - name: Install Android platform
-        run: sdkmanager "platforms;android-37"
+        run: sdkmanager "platforms;android-37.0"
       - uses: ./.github/actions/setup-android-native
       - name: Install web dependencies from lockfile
         working-directory: web-ui
