@@ -171,7 +171,70 @@ jobs:
           for apk in "${apks[@]}"; do
             verification=$("$signer" verify --verbose --print-certs "$apk")
             printf '%s\n' "$verification"
-            grep -E 'Signer #1 certificate DN: .*CN=Android Debug([, ]|$)' <<<"$verification"
+            grep -E '^(Signer #1|V[0-9]+([.][0-9]+)? Signer):? certificate DN: (.*,[[:space:]]*)?CN=Android Debug([[:space:]]*,.*)? <<<"$verification"
+            (cd "$(dirname "$apk")"; sha256sum "$(basename "$apk")" | tee "$(basename "$apk").sha256")
+          done
+      - name: Inspect APK contents
+        id: inspect-debug
+        if: "!cancelled() && steps.verify-debug.outcome == 'success'"
+        run: |
+          python3 - <<'PYAPK'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import io
+          import re
+
+          prohibited_name = re.compile(
+              r"(?i)(?:^|/)(?:local\.properties|signing\.properties|settings\.json|"
+              r"sticker-permissions-v1|app\.key|rika?ka?_hub(?:[-.][^/]*)?|"
+              r"(?:test|fixture)[-_]stickers?|[^/]+\.(?:jks|keystore|p12|pfx))$"
+          )
+          private_pem = re.compile(rb"-----BEGIN ([A-Z ]*PRIVATE KEY)-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n){2,}-----END \1-----")
+          def inspect(z, prefix="", depth=0):
+              for entry in z.infolist():
+                  if entry.is_dir():
+                      continue
+                  name = entry.filename
+                  if prohibited_name.search(name):
+                      raise SystemExit(f"Unexpected private or fixture filename in APK: {prefix}{name}")
+                  data = z.read(entry)
+                  if private_pem.search(data):
+                      raise SystemExit(f"Unexpected PEM private-key marker in APK: {prefix}{name}")
+                  if depth < 1 and name.endswith((".imy", ".zip")) and data.startswith(b"PK"):
+                      with ZipFile(io.BytesIO(data)) as nested:
+                          inspect(nested, prefix=f"{name}/", depth=depth+1)
+
+          apks = sorted(Path("app/build/outputs/apk/debug").rglob("*.apk"))
+          assert apks, "No APK to inspect"
+          for apk in apks:
+              with ZipFile(apk) as archive:
+                  inspect(archive)
+              print(f"APK archive inspection passed: {apk.name}")
+          PYAPK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: huadeng-sticker-build-diagnostics
+          if-no-files-found: ignore
+          path: |
+            huadeng-test.log
+            huadeng-test-continue.log
+            huadeng-test-parity.log
+            huadeng-baseline-test.log
+            huadeng-baseline-exit.txt
+            huadeng-baseline-junit.tar.gz
+            huadeng-assemble.log
+            signing-guard-logs/*.log
+            **/build/test-results/**/TEST-*.xml
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.inspect-debug.outcome == 'success'"
+        with:
+          name: huadeng-stickers-debug-test-apk
+          if-no-files-found: error
+          path: |
+            app/build/outputs/apk/debug/**/*.apk
+            app/build/outputs/apk/debug/**/*.apk.sha256
+ <<<"$verification"
             (cd "$(dirname "$apk")"; sha256sum "$(basename "$apk")" | tee "$(basename "$apk").sha256")
           done
       - name: Inspect APK contents
