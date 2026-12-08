@@ -78,9 +78,30 @@ jobs:
           check_rejected wrong :app:assembleRelease
           check_rejected wrong :app:bundleRelease
       - name: Run repository unit tests
+        id: repository-tests
         run: |
           set -o pipefail
           gradle --no-daemon --stacktrace --console=plain test 2>&1 | tee huadeng-test.log
+      - name: Compare tests with the unchanged Huadeng source baseline
+        if: failure() && steps.repository-tests.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          base=e5006f36cf50451c1598f922cc0eacca40b04ac6
+          git fetch --no-tags --depth=1 origin "$base"
+          refdir="$RUNNER_TEMP/huadeng-reference"
+          git worktree add --detach "$refdir" "$base"
+          # Only the independently authorized build guard is needed to get to tests.
+          cp app/build.gradle.kts "$refdir/app/build.gradle.kts"
+          (cd "$refdir/web-ui"; pnpm install --frozen-lockfile)
+          set +e
+          (cd "$refdir"; gradle --no-daemon --stacktrace --console=plain test) 2>&1 | tee huadeng-baseline-test.log
+          baseline_exit=${PIPESTATUS[0]}
+          set -e
+          printf '%s\n' "$baseline_exit" >huadeng-baseline-exit.txt
+          tar -czf huadeng-baseline-junit.tar.gz --null -C "$refdir" -T <(
+            cd "$refdir"
+            find . -path '*/build/test-results/*' -name 'TEST-*.xml' -print0
+          )
       - name: Build debug APK
         run: |
           set -o pipefail
@@ -143,6 +164,9 @@ jobs:
           if-no-files-found: ignore
           path: |
             huadeng-test.log
+            huadeng-baseline-test.log
+            huadeng-baseline-exit.txt
+            huadeng-baseline-junit.tar.gz
             huadeng-assemble.log
             signing-guard-logs/*.log
             **/build/test-results/**/TEST-*.xml
