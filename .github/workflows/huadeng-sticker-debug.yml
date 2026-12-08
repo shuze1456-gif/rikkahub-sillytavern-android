@@ -52,6 +52,31 @@ jobs:
       - name: Install web dependencies from lockfile
         working-directory: web-ui
         run: pnpm install --frozen-lockfile
+      - name: Verify Release signing guard rejects missing and wrong credentials
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          mkdir -p signing-guard-logs
+          check_rejected() {
+            local label="$1" task="$2"
+            local log="signing-guard-logs/$label-${task##*:}.log"
+            if gradle --no-daemon --no-configuration-cache --console=plain --dry-run "$task" >"$log" 2>&1; then
+              echo "::error::$task was accepted with $label release credentials"
+              return 1
+            fi
+            if ! grep -F '签名口令推导出的因子与 libhdguard.so 内置值不一致' "$log"; then
+              cat "$log"
+              echo "::error::$task failed for the wrong reason"
+              return 1
+            fi
+          }
+          for task in assembleRelease bundleRelease packageRelease packageReleaseBundle signReleaseBundle signingReport buildAll; do
+            check_rejected missing ":app:$task"
+          done
+          trap 'rm -f local.properties' EXIT
+          python3 -c 'import secrets; print("keyPassword=NonSecretNegativeTest-"+secrets.token_hex(16))' >local.properties
+          check_rejected wrong :app:assembleRelease
+          check_rejected wrong :app:bundleRelease
       - name: Run repository unit tests
         run: |
           set -o pipefail
@@ -71,9 +96,46 @@ jobs:
           signer=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           test -x "$signer"
           for apk in "${apks[@]}"; do
-            "$signer" verify --verbose "$apk"
-            sha256sum "$apk"
+            verification=$("$signer" verify --verbose --print-certs "$apk")
+            printf '%s\n' "$verification"
+            grep -E 'Signer #1 certificate DN: .*CN=Android Debug([, ]|$)' <<<"$verification"
+            (cd "$(dirname "$apk")"; sha256sum "$(basename "$apk")" | tee "$(basename "$apk").sha256")
           done
+      - name: Inspect APK contents
+        run: |
+          python3 - <<'PYAPK'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import io
+          import re
+
+          prohibited_name = re.compile(
+              r"(?i)(?:^|/)(?:local\.properties|signing\.properties|settings\.json|"
+              r"sticker-permissions-v1|app\.key|rika?ka?_hub(?:[-.][^/]*)?|"
+              r"(?:test|fixture)[-_]stickers?|[^/]+\.(?:jks|keystore|p12|pfx))$"
+          )
+          private_pem = re.compile(rb"-----BEGIN ([A-Z ]*PRIVATE KEY)-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n){2,}-----END \1-----")
+          def inspect(z, prefix="", depth=0):
+              for entry in z.infolist():
+                  if entry.is_dir():
+                      continue
+                  name = entry.filename
+                  if prohibited_name.search(name):
+                      raise SystemExit(f"Unexpected private or fixture filename in APK: {prefix}{name}")
+                  data = z.read(entry)
+                  if private_pem.search(data):
+                      raise SystemExit(f"Unexpected PEM private-key marker in APK: {prefix}{name}")
+                  if depth < 1 and name.endswith((".imy", ".zip")) and data.startswith(b"PK"):
+                      with ZipFile(io.BytesIO(data)) as nested:
+                          inspect(nested, prefix=f"{name}/", depth=depth+1)
+
+          apks = sorted(Path("app/build/outputs/apk/debug").rglob("*.apk"))
+          assert apks, "No APK to inspect"
+          for apk in apks:
+              with ZipFile(apk) as archive:
+                  inspect(archive)
+              print(f"APK archive inspection passed: {apk.name}")
+          PYAPK
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -82,9 +144,12 @@ jobs:
           path: |
             huadeng-test.log
             huadeng-assemble.log
+            signing-guard-logs/*.log
             **/build/test-results/**/TEST-*.xml
       - uses: actions/upload-artifact@v4
         with:
           name: huadeng-stickers-debug-apk
           if-no-files-found: error
-          path: app/build/outputs/apk/debug/**/*.apk
+          path: |
+            app/build/outputs/apk/debug/**/*.apk
+            app/build/outputs/apk/debug/**/*.apk.sha256
