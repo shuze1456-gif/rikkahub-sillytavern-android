@@ -289,7 +289,8 @@ class GenerationLoop(
             append(system)
             // 酒馆模式：工具的 systemPrompt 段全部不发，工具仍有 JSON schema 可用
             if (!tavernMode) {
-                tools.filterNot { it.name in STICKER_TOOL_NAMES }.forEach { tool ->
+                tools.forEach { tool ->
+                    if (tool.name in STICKER_TOOL_NAMES) return@forEach
                     appendLine()
                     append(tool.systemPrompt(model, messages))
                 }
@@ -784,7 +785,8 @@ class GenerationLoop(
             // tavernMode 判断的，这里此前漏了，导致走 fallback 路径时酒馆模式
             // 仍会把全部工具的系统提示词拼进 system，纯净请求不成立。
             if (!tavernMode) {
-                tools.filterNot { it.name in STICKER_TOOL_NAMES }.forEach { tool ->
+                tools.forEach { tool ->
+                    if (tool.name in STICKER_TOOL_NAMES) return@forEach
                     appendLine()
                     append(tool.systemPrompt(model, messages))
                 }
