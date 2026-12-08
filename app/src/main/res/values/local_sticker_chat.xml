@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_stickers_open">Local stickers</string>
+    <string name="local_stickers_allow_global">Allow AI to send stickers (global)</string>
+    <string name="local_stickers_allow_assistant">Allow AI to send stickers: %1$s</string>
+    <string name="local_stickers_permission_explanation">Both switches must be on. Only sticker metadata is sent to the model.</string>
+    <string name="local_stickers_permission_failed">Could not save sticker permissions</string>
+    <string name="local_stickers_send_failed">Could not use the local sticker</string>
+</resources>

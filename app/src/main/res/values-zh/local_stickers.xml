@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_stickers_title">表情包</string>
+    <string name="local_stickers_picker">发送表情</string>
+    <string name="local_stickers_manage">管理</string>
+    <string name="local_stickers_all">全部</string>
+    <string name="local_stickers_ungrouped">未分组</string>
+    <string name="local_stickers_import">导入图片</string>
+    <string name="local_stickers_formats">支持 PNG、JPG／JPEG、WebP、GIF，单张最多 10 MB。</string>
+    <string name="local_stickers_import_result">已导入 %1$d 张 · 失败 %2$d 张</string>
+    <string name="local_stickers_group_create">新建分组</string>
+    <string name="local_stickers_rename">重命名</string>
+    <string name="local_stickers_move_prev">往前移</string>
+    <string name="local_stickers_move_next">往后移</string>
+    <string name="local_stickers_delete">删除</string>
+    <string name="local_stickers_working">处理中…</string>
+    <string name="local_stickers_empty">这里还没有表情包。</string>
+    <string name="local_stickers_operation_failed">未能完成表情包操作。</string>
+    <string name="local_stickers_edit">预览／编辑</string>
+    <string name="local_stickers_name">名称</string>
+    <string name="local_stickers_save">保存</string>
+    <string name="local_stickers_cancel">取消</string>
+    <string name="local_stickers_delete_group_note">本组表情包将移到未分组，不会删除图片。</string>
+    <string name="local_stickers_delete_note">只删除表情包库中的副本，不会删除原始图片或聊天中已经发送的副本。</string>
+    <string name="local_stickers_description">简短描述（可选）</string>
+    <string name="local_stickers_tags">标签，用逗号分隔（可选）</string>
+    <string name="local_stickers_group_label">分组：%1$s</string>
+</resources>

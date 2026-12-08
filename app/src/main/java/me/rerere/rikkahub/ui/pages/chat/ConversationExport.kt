@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.mutableStateListOf
 import androidx.navigation3.runtime.NavKey
+import me.rerere.rikkahub.data.ai.tools.nativeStickerTool
 import me.rerere.rikkahub.ui.context.Navigator
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -295,6 +296,7 @@ private fun exportToMarkdown(
                     }
 
                     is UIMessagePart.Tool -> {
+                        if (nativeStickerTool(part)) return@forEach
                         append("**Tool**: `${part.toolName}`")
                         appendLine()
                         if (part.toolCallId.isNotBlank()) {

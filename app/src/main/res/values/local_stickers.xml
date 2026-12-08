@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_stickers_title">Stickers</string>
+    <string name="local_stickers_picker">Send stickers</string>
+    <string name="local_stickers_manage">Manage</string>
+    <string name="local_stickers_all">All</string>
+    <string name="local_stickers_ungrouped">Ungrouped</string>
+    <string name="local_stickers_import">Import images</string>
+    <string name="local_stickers_formats">PNG, JPEG, WebP or GIF. Up to 10 MB per image.</string>
+    <string name="local_stickers_import_result">Imported: %1$d · Failed: %2$d</string>
+    <string name="local_stickers_group_create">New group</string>
+    <string name="local_stickers_rename">Rename</string>
+    <string name="local_stickers_move_prev">Move earlier</string>
+    <string name="local_stickers_move_next">Move later</string>
+    <string name="local_stickers_delete">Delete</string>
+    <string name="local_stickers_working">Working…</string>
+    <string name="local_stickers_empty">No stickers in this view.</string>
+    <string name="local_stickers_operation_failed">Could not complete the sticker operation.</string>
+    <string name="local_stickers_edit">Preview / edit</string>
+    <string name="local_stickers_name">Name</string>
+    <string name="local_stickers_save">Save</string>
+    <string name="local_stickers_cancel">Cancel</string>
+    <string name="local_stickers_delete_group_note">Stickers in this group will move to Ungrouped. The images will not be deleted.</string>
+    <string name="local_stickers_delete_note">Only the library copy will be deleted. The original file and copies already sent in chats will remain.</string>
+    <string name="local_stickers_description">Short description (optional)</string>
+    <string name="local_stickers_tags">Tags, separated by commas (optional)</string>
+    <string name="local_stickers_group_label">Group: %1$s</string>
+</resources>

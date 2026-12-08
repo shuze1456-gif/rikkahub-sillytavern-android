@@ -7,10 +7,18 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import me.rerere.rikkahub.data.ai.tools.STICKER_TOOL_NAMES
+import me.rerere.rikkahub.data.ai.tools.localStickerImage
+import me.rerere.rikkahub.data.ai.tools.stickerFailure
+import me.rerere.rikkahub.data.ai.tools.stickerTools
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.service.ProactiveMessageService
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.sticker.StickerPermissions
+import me.rerere.rikkahub.data.sticker.StickerRepository
 import org.koin.java.KoinJavaComponent
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
@@ -259,7 +267,7 @@ private val outputTransformers by lazy {
     )
 }
 
-class ChatService(
+class ChatService internal constructor(
     private val context: Application,
     private val appScope: AppScope,
     private val appEventBus: AppEventBus,
@@ -276,6 +284,8 @@ class ChatService(
     private val localTools: LocalTools,
     val mcpManager: McpManager,
     private val filesManager: FilesManager,
+    private val stickers: StickerRepository,
+    private val stickerPermissions: StickerPermissions,
     private val skillManager: SkillManager,
     private val folderRepository: FolderRepository,
     private val crossWindowMemoryTransformer: CrossWindowMemoryTransformer,
@@ -683,6 +693,15 @@ class ChatService(
         sessionManager.get(conversationId)?.messageQueue?.resume()
         dispatchNextQueuedMessage(conversationId)
     }
+
+    suspend fun sendManualSticker(conversationId: Uuid, id: String): Boolean =
+        stickers.withStickerForSend(id) { file, sticker ->
+            val uri = filesManager.createChatFilesByByteArrays(
+                listOf(file.readBytes()), file.name, sticker.mimeType,
+            ).single()
+            sendMessage(conversationId, listOf(localStickerImage(uri.toString())), answer = false)
+            true
+        } ?: false
 
     fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true) {
         if (content.isEmptyInputMessage()) return
@@ -1655,12 +1674,14 @@ class ChatService(
                 memories = memoryRepository.getFiles(assistant.memoryId),
                 inputTransformers = buildGenerationInputTransformers(assistant, settings),
                 outputTransformers = outputTransformers,
+                stickerPermission = { stickerPermissions.state.value.allows(assistant.id.toString()) },
                 tools = buildGenerationTools(
                     conversation = conversation,
                     assistant = assistant,
                     settings = settings,
                     model = model,
                     useExternalWebSearch = useExternalWebSearch,
+                    includeNativeStickers = generationType in setOf(GenerationType.NORMAL, GenerationType.REGENERATE, GenerationType.SWIPE),
                 ),
             ).onCompletion {
                 // 取消前台服务；通知由 ChatNotificationManager 通过 AppEventBus 消费
@@ -1819,6 +1840,7 @@ class ChatService(
         model: Model,
         useExternalWebSearch: Boolean,
         conversationId: Uuid = conversation.id,
+        includeNativeStickers: Boolean = false,
     ): List<Tool> {
         // ── 生活 / 情侣空间工具 ──
         // 清爽简洁模式开启时不注册娱乐类工具
@@ -1843,7 +1865,7 @@ class ChatService(
                 emptyList()
             }
         }.getOrDefault(emptyList())
-        return buildList {
+        val existingTools = buildList {
             // ── 酒馆模式：只保留最小可用工具面 ──
             // 实现见 buildTavernModeTools：插件工具保留（用户主动安装的能力，
             // 与 App 自带工作流性质不同），其余只留文件/搜索/抓取/计算器，
@@ -1970,7 +1992,57 @@ class ChatService(
                     )
                 )
             }
-        }
+        }.filterNot { it.name in STICKER_TOOL_NAMES }
+        if (!includeNativeStickers || ModelAbility.TOOL !in model.abilities ||
+            settings.huadengSettings.enableTavernMode
+        ) return existingTools
+
+        val assistantId = assistant.id.toString()
+        stickerPermissions.load()
+        fun granted() = stickerPermissions.state.value.allows(assistantId)
+        if (!granted()) return existingTools
+
+        return existingTools + stickerTools(
+            list = { cursor ->
+                if (!granted()) stickerFailure() else {
+                    val snapshot = stickers.listForAi()
+                    val page = snapshot
+                        .sortedBy { it.id }
+                        .filter { cursor == null || it.id > cursor }
+                        .take(25)
+                    val groups = stickers.state.value.groups.associateBy { it.id }
+                    if (!granted()) stickerFailure() else listOf(UIMessagePart.Text(buildJsonObject {
+                        put("stickers", buildJsonArray {
+                            page.forEach { sticker ->
+                                add(buildJsonObject {
+                                    put("id", sticker.id)
+                                    put("name", sticker.name.take(80))
+                                    put("group", groups[sticker.groupId]?.name.orEmpty().take(80))
+                                    put("tags", buildJsonArray {
+                                        sticker.tags.take(8).forEach { add(JsonPrimitive(it.take(32))) }
+                                    })
+                                    put("description", sticker.description.take(120))
+                                })
+                            }
+                        })
+                        if (page.size == 25) put("next_after_id", page.last().id)
+                    }.toString()))
+                }
+            },
+            send = { id ->
+                if (!granted()) null else stickers.withStickerForSend(id) { file, sticker ->
+                    if (!granted()) return@withStickerForSend null
+                    val uri = filesManager.createChatFilesByByteArrays(
+                        listOf(file.readBytes()), file.name, sticker.mimeType,
+                    ).single()
+                    if (granted()) localStickerImage(uri.toString())
+                    else {
+                        filesManager.deleteChatFiles(listOf(uri))
+                        null
+                    }
+                }
+            },
+        )
     }
 
     /**

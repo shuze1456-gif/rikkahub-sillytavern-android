@@ -228,7 +228,8 @@ fun createHistoryMessageTool(
         val message = conversation.currentMessages.firstOrNull { it.id == targetId }
             ?: error("message not found in current conversation: $messageId")
 
-        val images = message.parts.filterIsInstance<UIMessagePart.Image>()
+        val safeMessage = message.withoutPrivateStickerContent(allowed = false)
+        val images = safeMessage.parts.filterIsInstance<UIMessagePart.Image>()
         // 支持视觉的模型直接回灌真实图片；不支持的模型跑一次 OCR 换成文字。
         // 不这样做的话 provider 层会把图片替换成一句"当前模型不支持图片输入"的占位符，
         // AI 取回的仍然只有路径字符串——这正是"压缩后取不回图片"的根因。
@@ -238,7 +239,7 @@ fun createHistoryMessageTool(
             images.take(MAX_RETRIEVED_IMAGES).map { UIMessagePart.Text(OcrTransformer.performOcr(it)) }
         }
 
-        buildHistoryMessageResult(messageId, message, imageParts)
+        buildHistoryMessageResult(messageId, safeMessage, imageParts)
     }
 )
 

@@ -79,6 +79,8 @@ import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.tools.nativeStickerTool
+import me.rerere.rikkahub.data.ai.tools.stickerHasNoVisibleContent
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
@@ -155,6 +157,9 @@ fun ChatMessage(
     renderCards: Boolean = true,
 ) {
     val message = node.messages[node.selectIndex]
+    if (message.parts.any { it is UIMessagePart.Tool && nativeStickerTool(it) } &&
+        message.parts.filterNot { it is UIMessagePart.Tool && it.stickerHasNoVisibleContent() }.isEmptyUIMessage()
+    ) return
     val settings = LocalSettings.current.displaySetting
     val chatFontFamily = LocalChatFontFamily.current ?: rememberChatFontFamily(settings)
     val textStyle = LocalTextStyle.current.copy(
@@ -675,6 +680,16 @@ private fun MessagePartsBlock(
                             icon = HugeIcons.MusicNote03,
                             onClick = { context.openLocalFile(part.url) },
                         )
+                    }
+
+                    is UIMessagePart.Tool -> {
+                        if (nativeStickerTool(part) && part.isExecuted) {
+                            Text(
+                                text = stringResource(R.string.local_stickers_send_failed),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
 
                     is UIMessagePart.Image -> {

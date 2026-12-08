@@ -12,6 +12,8 @@ import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.sticker.StickerPermissions
+import me.rerere.rikkahub.data.sticker.StickerRepository
 import me.rerere.workspace.ProotShellRunner
 import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBindMount
@@ -52,6 +54,8 @@ val repositoryModule = module {
         val context: Context = get()
         FilesManager(get(), get(), get(), get())
     }
+    single { StickerRepository(get()) }
+    single { StickerPermissions(get()) }
 
     single {
         WorkspaceManager(

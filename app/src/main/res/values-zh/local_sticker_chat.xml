@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_stickers_open">本地表情包</string>
+    <string name="local_stickers_allow_global">允许 AI 主动发送表情（全局）</string>
+    <string name="local_stickers_allow_assistant">允许 AI 主动发送表情：%1$s</string>
+    <string name="local_stickers_permission_explanation">两个开关都开启才生效。模型只能收到表情的文字信息。</string>
+    <string name="local_stickers_permission_failed">无法保存表情包授权</string>
+    <string name="local_stickers_send_failed">无法使用本地表情包</string>
+</resources>

@@ -185,6 +185,7 @@ fun ChatInput(
     onStartVoiceMode: (() -> Unit)? = null,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
+    onStickerClick: (() -> Unit)? = null,
 ) {
     val toaster = LocalToaster.current
     val skillManager: SkillManager = koinInject()
@@ -506,6 +507,11 @@ fun ChatInput(
 
                             }
 
+                            if (onStickerClick != null) {
+                                ActionIconButton(onClick = onStickerClick) {
+                                    Icon(HugeIcons.Image02, stringResource(R.string.local_stickers_open))
+                                }
+                            }
                             if (!settings.displaySetting.hideMoreButton) {
                                 LaunchedEffect(proxyMenu) {
                                     if (proxyMenu == "more") {
