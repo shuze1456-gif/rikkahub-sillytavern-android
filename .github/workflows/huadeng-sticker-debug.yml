@@ -41,6 +41,7 @@ jobs:
           # Match gradle-wrapper.properties; use the official Gradle distribution on the runner.
           gradle-version: '9.6.0'
           cache-read-only: true
+      - uses: android-actions/setup-android@v3
       - name: Install Android platform
         run: sdkmanager "platforms;android-37"
       - uses: ./.github/actions/setup-android-native
