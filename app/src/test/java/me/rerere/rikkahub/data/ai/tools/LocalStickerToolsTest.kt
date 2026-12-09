@@ -2,16 +2,30 @@ package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.sticker.StickerGrants
+import me.rerere.rikkahub.data.sticker.StickerFormat
+import me.rerere.rikkahub.data.sticker.StickerStorage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class LocalStickerToolsTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
     private val stickerId = "12345678-1234-1234-1234-123456789abc"
     private val image = localStickerImage("file:///private/test.webp")
     private val listResult = listOf(UIMessagePart.Text("""{"stickers":[]}"""))
@@ -62,6 +76,80 @@ class LocalStickerToolsTest {
             assertEquals(stickerFailure(), failure)
             assertFalse(call(SEND_STICKER, failure).stickerHasNoVisibleContent())
         }
+    }
+
+    @Test
+    fun importedAndEditedMetadataSurvivesReloadAndReachesToolOutput() = runBlocking {
+        val root = temp.newFolder()
+        var storage = StickerStorage(root).apply { load() }
+        val group = storage.createGroup("日常")
+        val imported = storage.importSticker("IMG_1234.gif", group.id, { byteArrayOf(1, 2, 3).inputStream() }) {
+            StickerFormat.Gif
+        }
+        val tools = stickerTools(
+            { cursor -> stickerListResult(storage.snapshotForAi(), cursor) },
+            { id -> storage.forAiSend(id)?.let { image } },
+        )
+        val list = tools.single { it.name == LIST_STICKERS }
+        val send = tools.single { it.name == SEND_STICKER }
+        val empty = JsonObject(emptyMap())
+        val args = buildJsonObject { put("id", imported.id) }
+        assertEquals(listResult, list.execute(empty))
+        assertEquals(stickerFailure(), send.execute(args))
+        assertTrue(storage.forSend(imported.id).first.isFile)
+
+        val description = "小猫举爪挥手，表示打招呼，不是告别。" + "语义补充".repeat(40)
+        storage.updateSticker(imported.id, "小猫挥爪", description, listOf("猫", "你好"), group.id)
+        storage = StickerStorage(root).apply { load() }
+        val result = list.execute(empty).single() as UIMessagePart.Text
+        val expected = buildJsonObject {
+            put("stickers", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", imported.id)
+                    put("name", "小猫挥爪")
+                    put("group", "日常")
+                    put("tags", Json.parseToJsonElement("""["猫","你好"]"""))
+                    put("description", description)
+                })
+            })
+        }
+        assertEquals(expected, Json.parseToJsonElement(result.text))
+        assertFalse(result.text.contains("IMG_1234"))
+        assertFalse(result.text.contains(root.absolutePath))
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(call(LIST_STICKERS, listOf(result))))
+        assertEquals(listOf(result), (message.withoutPrivateStickerContent(true).parts.single() as UIMessagePart.Tool).output)
+        assertTrue(message.withoutPrivateStickerContent(false).parts.isEmpty())
+        assertTrue(send.execute(args).contains(image))
+
+        storage.updateSticker(imported.id, "小猫挥爪", "  ", listOf("猫"), group.id)
+        assertEquals(listResult, list.execute(empty))
+        assertEquals(stickerFailure(), send.execute(args))
+        storage.updateSticker(imported.id, "小猫挥爪", "挥手问好", emptyList(), group.id)
+        storage.deleteSticker(imported.id)
+        assertEquals(stickerFailure(), send.execute(args))
+    }
+
+    @Test
+    fun catalogPagesContainOnlyDescribedExistingStickersAndHaveNoSpuriousCursor() = runBlocking {
+        val storage = StickerStorage(temp.newFolder()).apply { load() }
+        repeat(14) { index ->
+            val item = storage.importSticker("image.png", null, { byteArrayOf(1).inputStream() }) { StickerFormat.Png }
+            storage.updateSticker(item.id, "表情 $index", "描述 $index", emptyList(), null)
+            if (index == 0) storage.forSend(item.id).first.delete()
+        }
+        val list = stickerTools({ cursor -> stickerListResult(storage.snapshotForAi(), cursor) }, { null })
+            .single { it.name == LIST_STICKERS }
+        suspend fun page(args: JsonObject) =
+            Json.parseToJsonElement((list.execute(args).single() as UIMessagePart.Text).text).jsonObject
+        val first = page(JsonObject(emptyMap()))
+        assertEquals(12, first.getValue("stickers").jsonArray.size)
+        val cursor = first.getValue("next_after_id").jsonPrimitive.content
+        val second = page(buildJsonObject { put("after_id", cursor) })
+        val remaining = second.getValue("stickers").jsonArray.single().jsonObject
+        assertTrue(remaining.getValue("id").jsonPrimitive.content > cursor)
+        assertEquals("Ungrouped", remaining.getValue("group").jsonPrimitive.content)
+        assertFalse(second.containsKey("next_after_id"))
+        assertEquals(stickerFailure(), list.execute(buildJsonObject { put("after_id", "../invalid") }))
     }
 
     @Test

@@ -19,7 +19,9 @@ data class Sticker(
     val tags: List<String> = emptyList(),
     val groupId: String? = null,
     val mimeType: String,
-)
+) {
+    val hasAiDescription: Boolean get() = description.isNotBlank()
+}
 
 data class StickerGroup(val id: String, val name: String)
 
@@ -95,6 +97,16 @@ internal class StickerStorage(private val root: File) {
     fun forSend(id: String): Pair<File, Sticker> {
         val sticker = state.stickers.find { it.id == id } ?: throw StickerNotFoundException()
         return (imageFile(sticker)?.takeIf(File::isFile) ?: throw StickerNotFoundException()) to sticker
+    }
+
+    fun snapshotForAi(): StickerLibraryState = state.copy(stickers = state.stickers.filter { sticker ->
+        sticker.hasAiDescription && imageFile(sticker)?.let { it.isFile && it.length() in 1..MAX_IMAGE_BYTES } == true
+    })
+
+    fun forAiSend(id: String): Pair<File, Sticker>? {
+        val sticker = state.stickers.find { it.id == id && it.hasAiDescription } ?: return null
+        val file = imageFile(sticker)?.takeIf { it.isFile && it.length() in 1..MAX_IMAGE_BYTES } ?: return null
+        return file to sticker
     }
 
     fun importSticker(

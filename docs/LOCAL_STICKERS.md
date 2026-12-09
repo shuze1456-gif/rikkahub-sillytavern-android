@@ -39,3 +39,9 @@ AGPL-3.0。功能设计参考自有 unnamed-home PR #4，针对华灯现有附�
 `Huadeng stickers debug` 只在个人 Fork 的 `feature/huadeng-local-stickers` 推送时运行，使用 JDK 21、Gradle 9.6.0、仓库声明的 Android/NDK/CMake 版本及 Web 锁文件。先运行 `gradle --no-daemon --stacktrace --console=plain test`，通过后运行 `gradle --no-daemon --stacktrace --console=plain :app:assembleDebug`；不传 `-x`，不使用 release 工作流、不读取 GitHub 签名 Secrets。若产出 APK，先用 `apksigner verify` 验证，再上传；失败保留日志和已有测试报告。
 
 之前执行的 `gradle --no-daemon [--offline] :app:testDebugUnitTest :app:assembleDebug -x :web:buildWebUi` 没进入编译；不使用这个命令验收。以完整的 `gradle --no-daemon --stacktrace --info test assembleDebug` 复现，首个根因是当前环境中的 Java 网络不可达，导致 `build-logic/build.gradle.kts:1` 无法解析 `org.gradle.kotlin.kotlin-dsl:org.gradle.kotlin.kotlin-dsl.gradle.plugin:6.6.4`。`curl` 对 Gradle Plugin Portal 与阿里云 Gradle 插件镜像的对应 POM 返回 200，而 Google Maven 和 Maven Central 返回 404；不是版本不存在。缓存中可见 POM/JAR，但不足以使当前 Gradle 解析成功。这一结果并不能证明任何业务代码已通过编译。
+
+## 表情语义与 AI 可用范围
+
+导入只初始化显示名称和所选分组，不从文件名猜测语义。管理页会将缺描述的表情标为「待补充描述 · 仅可手动发送」；可编辑名称、分组、标签、描述，原有索引和附件格式不变。没有自动识图或新增模型请求。
+
+AI 授权后，`list_stickers` 分页返回有描述且文件有效的表情；每页最多 12 个，字段为 `id`、`name`、`group`、`tags`、`description`，还有下一页才返回 `next_after_id`。用户编写的元数据会随文字请求交给当前模型；不发送图片、Base64、文件名字段或本地路径。显示名称可由原文件名初始化，但从不充当描述。模型应在语义合适时才发送。执行 `send_sticker` 会在读取前重新检查当前授权、描述和文件；删除或清空描述后，旧 ID 即使还留在历史也不能发送。手动发送不受描述限制。

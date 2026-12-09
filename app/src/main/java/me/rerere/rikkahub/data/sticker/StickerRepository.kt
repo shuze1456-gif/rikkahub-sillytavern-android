@@ -31,10 +31,15 @@ class StickerRepository(context: Context) {
 
     suspend fun imageFile(id: String): File? = access { storage.imageFile(id) }
 
-    suspend fun listForAi(): List<Sticker> = access { storage.state.stickers.filter { storage.imageFile(it.id) != null } }
+    suspend fun listForAi(): StickerLibraryState = access { storage.snapshotForAi() }
 
     suspend fun <T> withStickerForSend(id: String, send: suspend (File, Sticker) -> T): T = access {
         val (file, sticker) = storage.forSend(id)
+        send(file, sticker)
+    }
+
+    suspend fun <T> withAiStickerForSend(id: String, send: suspend (File, Sticker) -> T?): T? = access {
+        val (file, sticker) = storage.forAiSend(id) ?: return@access null
         send(file, sticker)
     }
 

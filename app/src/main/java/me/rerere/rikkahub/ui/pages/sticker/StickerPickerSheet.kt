@@ -211,6 +211,12 @@ fun StickerPickerSheet(
                             Text(sticker.name, style = MaterialTheme.typography.titleSmall)
                             if (sticker.description.isNotBlank()) {
                                 Text(sticker.description, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            } else {
+                                Text(
+                                    stringResource(R.string.local_stickers_description_pending),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             if (sticker.tags.isNotEmpty()) {
                                 Text(sticker.tags.joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -353,6 +359,7 @@ private fun EditStickerDialog(
                     value = description,
                     onValueChange = { description = it.take(256) },
                     label = { Text(stringResource(R.string.local_stickers_description)) },
+                    supportingText = { Text(stringResource(R.string.local_stickers_description_hint)) },
                     maxLines = 3,
                 )
                 OutlinedTextField(

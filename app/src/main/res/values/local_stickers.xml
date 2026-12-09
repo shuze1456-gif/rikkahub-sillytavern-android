@@ -22,7 +22,9 @@
     <string name="local_stickers_cancel">Cancel</string>
     <string name="local_stickers_delete_group_note">Stickers in this group will move to Ungrouped. The images will not be deleted.</string>
     <string name="local_stickers_delete_note">Only the library copy will be deleted. The original file and copies already sent in chats will remain.</string>
-    <string name="local_stickers_description">Short description (optional)</string>
+    <string name="local_stickers_description">Short description</string>
+    <string name="local_stickers_description_pending">Needs a description · Manual sending only</string>
+    <string name="local_stickers_description_hint">Describe what the image shows or means, e.g. “a kitten waving hello”. Leave blank for manual sending only. When authorized, the chat model receives this description as text.</string>
     <string name="local_stickers_tags">Tags, separated by commas (optional)</string>
     <string name="local_stickers_group_label">Group: %1$s</string>
 </resources>

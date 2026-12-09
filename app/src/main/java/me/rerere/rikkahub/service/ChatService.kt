@@ -7,11 +7,10 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import me.rerere.rikkahub.data.ai.tools.STICKER_TOOL_NAMES
 import me.rerere.rikkahub.data.ai.tools.localStickerImage
 import me.rerere.rikkahub.data.ai.tools.stickerFailure
+import me.rerere.rikkahub.data.ai.tools.stickerListResult
 import me.rerere.rikkahub.data.ai.tools.stickerTools
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.event.AppEvent
@@ -55,7 +54,6 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -2006,32 +2004,12 @@ class ChatService internal constructor(
             list = { cursor ->
                 if (!granted()) stickerFailure() else {
                     val snapshot = stickers.listForAi()
-                    val page = snapshot
-                        .sortedBy { it.id }
-                        .filter { cursor == null || it.id > cursor }
-                        .take(25)
-                    val groups = stickers.state.value.groups.associateBy { it.id }
-                    if (!granted()) stickerFailure() else listOf(UIMessagePart.Text(buildJsonObject {
-                        put("stickers", buildJsonArray {
-                            page.forEach { sticker ->
-                                add(buildJsonObject {
-                                    put("id", sticker.id)
-                                    put("name", sticker.name.take(80))
-                                    put("group", groups[sticker.groupId]?.name.orEmpty().take(80))
-                                    put("tags", buildJsonArray {
-                                        sticker.tags.take(8).forEach { add(JsonPrimitive(it.take(32))) }
-                                    })
-                                    put("description", sticker.description.take(120))
-                                })
-                            }
-                        })
-                        if (page.size == 25) put("next_after_id", page.last().id)
-                    }.toString()))
+                    if (!granted()) stickerFailure() else stickerListResult(snapshot, cursor)
                 }
             },
             send = { id ->
-                if (!granted()) null else stickers.withStickerForSend(id) { file, sticker ->
-                    if (!granted()) return@withStickerForSend null
+                if (!granted()) null else stickers.withAiStickerForSend(id) { file, sticker ->
+                    if (!granted()) return@withAiStickerForSend null
                     val uri = filesManager.createChatFilesByByteArrays(
                         listOf(file.readBytes()), file.name, sticker.mimeType,
                     ).single()

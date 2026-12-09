@@ -616,7 +616,12 @@ class GenerationLoop(
             val hasShellAccess = toolsInternal.any { it.name == "execute_command" }
             fun truncateToolResult(result: Result<UIMessagePart.Tool>): Result<UIMessagePart.Tool> =
                 if (settings.huadengSettings.enableToolResultTruncation) {
-                    result.map { it.copy(output = maybeTruncateToolOutput(it, it.output, hasShellAccess)) }
+                    result.map {
+                        // The local catalog is already bounded and paginated. Keep its JSON intact;
+                        // never turn metadata into a truncated preview pointing to a local file.
+                        if (nativeStickerTool(it)) it
+                        else it.copy(output = maybeTruncateToolOutput(it, it.output, hasShellAccess))
+                    }
                 } else {
                     result
                 }

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -9,11 +10,13 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.sticker.StickerLibraryState
 
 internal const val LIST_STICKERS = "list_stickers"
 internal const val SEND_STICKER = "send_sticker"
 private const val STICKER_MARKER = "huadeng_local_sticker"
 private const val STICKER_RESULT = "huadeng_sticker_result"
+private const val STICKER_PAGE_SIZE = 12
 internal val STICKER_TOOL_NAMES = setOf(LIST_STICKERS, SEND_STICKER)
 
 internal fun isLocalSticker(part: UIMessagePart.Image): Boolean =
@@ -36,16 +39,43 @@ internal fun UIMessagePart.Tool.stickerSucceeded(): Boolean =
 internal fun stickerFailure(): List<UIMessagePart> =
     listOf(UIMessagePart.Text("""{"ok":false}"""))
 
+internal fun stickerListResult(library: StickerLibraryState, cursor: String?): List<UIMessagePart> {
+    val candidates = library.stickers.asSequence()
+        .filter { it.hasAiDescription && (cursor == null || it.id > cursor) }
+        .sortedBy { it.id }
+        .take(STICKER_PAGE_SIZE + 1)
+        .toList()
+    val page = candidates.take(STICKER_PAGE_SIZE)
+    val groups = library.groups.associateBy { it.id }
+    return listOf(UIMessagePart.Text(buildJsonObject {
+        put("stickers", buildJsonArray {
+            page.forEach { sticker ->
+                add(buildJsonObject {
+                    put("id", sticker.id)
+                    put("name", sticker.name)
+                    put("group", sticker.groupId?.let(groups::get)?.name ?: "Ungrouped")
+                    put("tags", buildJsonArray { sticker.tags.forEach { add(JsonPrimitive(it)) } })
+                    put("description", sticker.description)
+                })
+            }
+        })
+        if (candidates.size > page.size) put("next_after_id", page.last().id)
+    }.toString()))
+}
+
 internal fun stickerTools(
     list: suspend (String?) -> List<UIMessagePart>,
     send: suspend (String) -> UIMessagePart.Image?,
 ): List<Tool> = listOf(
     Tool(
         name = LIST_STICKERS,
-        description = "List imported stickers by ID, name, group, tags and description. Optional after_id continues the list.",
+        description = "List available stickers with an ID, name, group, tags and a user-written description. Only described stickers are listed.",
         parameters = {
             InputSchema.Obj(buildJsonObject {
-                put("after_id", buildJsonObject { put("type", "string") })
+                put("after_id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Optional next_after_id from the previous result to get the next page.")
+                })
             })
         },
         execute = { args ->
@@ -56,11 +86,14 @@ internal fun stickerTools(
     ),
     Tool(
         name = SEND_STICKER,
-        description = "Send one imported sticker by ID to the current chat. Returns success or failure.",
+        description = "Send one local sticker to the current chat by ID. Choose only a sticker whose description and other metadata fit the current context; if none fits, do not send a sticker. Returns success or failure.",
         parameters = {
             InputSchema.Obj(
                 buildJsonObject {
-                    put("id", buildJsonObject { put("type", "string") })
+                    put("id", buildJsonObject {
+                        put("type", "string")
+                        put("description", "Stable UUID from the sticker catalog. Not a file name or path.")
+                    })
                 },
                 required = listOf("id"),
             )

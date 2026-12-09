@@ -146,8 +146,8 @@ jobs:
                            if case[0].endswith("/testDebugUnitTest")
                            and case[1].rsplit(".", 1)[-1] in {"LocalStickerToolsTest", "StickerStorageTest"}
                            and values == ["passed"]]
-          assert len(sticker_debug) == 11, sticker_debug
-          print(f"All 11 Debug sticker tests passed. {len(failed)} existing failures matched the baseline.")
+          assert len(sticker_debug) == 13, sticker_debug
+          print(f"All 13 Debug sticker tests passed. {len(failed)} existing failures matched the baseline.")
           print("The repository suite remains failed; any Debug APK is for device testing only.")
           PYPARITY
       - name: Build debug APK

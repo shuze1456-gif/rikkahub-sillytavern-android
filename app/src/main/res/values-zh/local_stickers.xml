@@ -22,7 +22,9 @@
     <string name="local_stickers_cancel">取消</string>
     <string name="local_stickers_delete_group_note">本组表情包将移到未分组，不会删除图片。</string>
     <string name="local_stickers_delete_note">只删除表情包库中的副本，不会删除原始图片或聊天中已经发送的副本。</string>
-    <string name="local_stickers_description">简短描述（可选）</string>
+    <string name="local_stickers_description">简短描述</string>
+    <string name="local_stickers_description_pending">待补充描述 · 仅可手动发送</string>
+    <string name="local_stickers_description_hint">写下画面或表达的意思，例如「小猫挥手打招呼」。留空时仅可手动发送；授权后描述会作为文字发给聊天模型。</string>
     <string name="local_stickers_tags">标签，用逗号分隔（可选）</string>
     <string name="local_stickers_group_label">分组：%1$s</string>
 </resources>
