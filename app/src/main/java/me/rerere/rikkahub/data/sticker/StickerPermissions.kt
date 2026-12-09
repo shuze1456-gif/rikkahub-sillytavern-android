@@ -22,15 +22,21 @@ internal class StickerPermissions(context: Context) {
         lock.withLock {
             if (!initialized) {
                 mutable.value = runCatching {
-                    val lines = file.readFully().decodeToString().lineSequence()
-                    StickerGrants(lines.firstOrNull() == "enabled", lines.drop(1).filter {
-                        runCatching { java.util.UUID.fromString(it).toString() == it }.getOrDefault(false)
-                    }.toSet())
+                    val lines = file.readFully().decodeToString().lineSequence().toList()
+                    StickerGrants(
+                        enabled = lines.firstOrNull() == "enabled",
+                        assistants = lines.drop(1).filter {
+                            runCatching { java.util.UUID.fromString(it).toString() == it }.getOrDefault(false)
+                        }.toSet(),
+                        splitReplies = "split-replies" in lines.drop(1),
+                    )
                 }.getOrDefault(StickerGrants())
                 initialized = true
             }
         }
     }
+
+    suspend fun setSplitReplies(enabled: Boolean) = update { it.copy(splitReplies = enabled) }
 
     suspend fun setGlobal(enabled: Boolean) = update { it.copy(enabled = enabled) }
 
@@ -45,7 +51,8 @@ internal class StickerPermissions(context: Context) {
                 val stream = file.startWrite()
                 try {
                     val flag = if (next.enabled) "enabled" else "disabled"
-                    stream.write((listOf(flag) + next.assistants.sorted()).joinToString("\n").encodeToByteArray())
+                    val options = if (next.splitReplies) listOf("split-replies") else emptyList()
+                    stream.write((listOf(flag) + next.assistants.sorted() + options).joinToString("\n").encodeToByteArray())
                     file.finishWrite(stream)
                     mutable.value = next
                 } catch (e: Exception) {

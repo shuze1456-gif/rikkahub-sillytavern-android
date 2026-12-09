@@ -38,7 +38,13 @@ import me.rerere.ai.ui.limitContext
 import me.rerere.ai.ui.pruneOldTransientContent
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.SEND_STICKER
+import me.rerere.rikkahub.data.ai.tools.SEND_CHAT_BUBBLES
 import me.rerere.rikkahub.data.ai.tools.STICKER_TOOL_NAMES
+import me.rerere.rikkahub.data.ai.tools.bubbleDisplayParts
+import me.rerere.rikkahub.data.ai.tools.bubblesSucceeded
+import me.rerere.rikkahub.data.ai.tools.isTerminalBubbleBatch
+import me.rerere.rikkahub.data.ai.tools.markBubbleTool
+import me.rerere.rikkahub.data.ai.tools.nativeBubbleTool
 import me.rerere.rikkahub.data.ai.tools.isTerminalStickerBatch
 import me.rerere.rikkahub.data.ai.tools.markStickerTool
 import me.rerere.rikkahub.data.ai.tools.nativeStickerTool
@@ -148,6 +154,7 @@ class GenerationLoop(
         generationType: me.rerere.rikkahub.data.model.GenerationType = me.rerere.rikkahub.data.model.GenerationType.NORMAL,
         maxTokensOverride: Int? = null,
         stickerPermission: () -> Boolean = { false },
+        bubblePermission: () -> Boolean = { false },
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val providerImpl = providerManager.getProviderByType(provider)
@@ -308,12 +315,17 @@ class GenerationLoop(
     }
 
     // ── 预构建：tools + systemPrompt（循环不变，移到外面）──
+    fun allowsLocalTools(tool: Tool): Boolean = when (tool.name) {
+        in STICKER_TOOL_NAMES -> stickerPermission()
+        SEND_CHAT_BUBBLES -> bubblePermission() && tools.any { it.name == SEND_CHAT_BUBBLES }
+        else -> true
+    }
     val toolsInternal = buildList {
         Log.i(TAG, "generateInternal: build tools($assistant)")
         // 酒馆模式：本层是全部生成路径的公共叠加点，必须兜底裁剪。
         // 不保留工具时整组清空；保留时只留酒馆基础工具面（插件 + 文件/搜索/抓取/计算器 + 记忆），
         // 技能、MCP、工作空间等 App 工作流工具不进请求。
-        addAll(tools.filter { it.name !in STICKER_TOOL_NAMES || stickerPermission() })
+        addAll(tools.filter(::allowsLocalTools))
         if (settings.huadengSettings.enableTavernMode) {
             if (settings.huadengSettings.tavernModeKeepTools) {
                 retainAll { it.name.isTavernBaseTool() }
@@ -325,7 +337,7 @@ class GenerationLoop(
         Log.i(TAG, "tools(${if (settings.huadengSettings.enableTavernMode) "tavern" else "normal"}): ${if (isEmpty()) "(none)" else joinToString(", ") { it.name }}")
     }
     fun trackStatus(list: List<Tool>): List<Tool> = list.map { tool ->
-        if (tool.name == "ask_user" || tool.name in STICKER_TOOL_NAMES) tool else tool.copy(
+        if (tool.name == "ask_user" || tool.name in STICKER_TOOL_NAMES || tool.name == SEND_CHAT_BUBBLES) tool else tool.copy(
             execute = { args ->
                 processingStatus.value = describeTool(tool.name)
                 try {
@@ -341,11 +353,17 @@ class GenerationLoop(
     }
     val statusTrackedTools = trackStatus(toolsInternal)
     val nativeStickerNames = toolsInternal.map { it.name }.toSet().intersect(STICKER_TOOL_NAMES)
+    val hasBubbleTool = toolsInternal.any { it.name == SEND_CHAT_BUBBLES }
     fun markStickerCalls(updated: List<UIMessage>): List<UIMessage> {
-        if (nativeStickerNames.isEmpty()) return updated
+        if (nativeStickerNames.isEmpty() && !hasBubbleTool) return updated
         val last = updated.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT } ?: return updated
         val parts = last.parts.map { part ->
-            if (part is UIMessagePart.Tool && part.toolName in nativeStickerNames) markStickerTool(part) else part
+            when {
+                part !is UIMessagePart.Tool -> part
+                part.toolName in nativeStickerNames -> markStickerTool(part)
+                hasBubbleTool && part.toolName == SEND_CHAT_BUBBLES -> markBubbleTool(part)
+                else -> part
+            }
         }
         return if (parts == last.parts) updated else updated.dropLast(1) + last.copy(parts = parts)
     }
@@ -395,7 +413,7 @@ class GenerationLoop(
     for (stepIndex in 0 until maxSteps) {
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
             val stepTools = trackStatus(lazyToolsFor(conversationId, tools)
-                .filter { it.name !in STICKER_TOOL_NAMES || stickerPermission() })
+                .filter(::allowsLocalTools))
 
             // Check if we have tool calls ready to continue after user interaction.
             val pendingTools = messages.lastOrNull()?.getTools()?.filter {
@@ -486,7 +504,7 @@ class GenerationLoop(
                 // 仅在没有真实 tool call 时触发，对正常模型零开销
                 if (toolCalls.isEmpty()) {
                     val textContent = messages.last().parts.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text }
-                    val dsmlCalls = parseDsmlToolCalls(textContent, toolsInternal.map { it.name }.toSet() - STICKER_TOOL_NAMES)
+                    val dsmlCalls = parseDsmlToolCalls(textContent, toolsInternal.map { it.name }.toSet() - STICKER_TOOL_NAMES - SEND_CHAT_BUBBLES)
                     if (dsmlCalls.isNotEmpty()) {
                         Log.w(TAG, "Parsed ${dsmlCalls.size} DSML tool calls from text output")
                         // 把文本中的 DSML 标记替换为干净的说明，保留其余正文
@@ -619,7 +637,7 @@ class GenerationLoop(
                     result.map {
                         // The local catalog is already bounded and paginated. Keep its JSON intact;
                         // never turn metadata into a truncated preview pointing to a local file.
-                        if (nativeStickerTool(it)) it
+                        if (nativeStickerTool(it) || nativeBubbleTool(it)) it
                         else it.copy(output = maybeTruncateToolOutput(it, it.output, hasShellAccess))
                     }
                 } else {
@@ -666,8 +684,11 @@ class GenerationLoop(
                 val executed = (part as? UIMessagePart.Tool)?.let { call ->
                     executedTools.find { it.toolCallId == call.toolCallId }
                 }
-                if (executed != null && nativeStickerTool(executed)) stickerDisplayParts(executed)
-                else listOf(executed ?: part)
+                when {
+                    executed != null && nativeStickerTool(executed) -> stickerDisplayParts(executed)
+                    executed != null && nativeBubbleTool(executed) -> bubbleDisplayParts(executed)
+                    else -> listOf(executed ?: part)
+                }
             }
             messages = messages.dropLast(1) + lastMessage.copy(parts = updatedParts)
             emit(
@@ -685,7 +706,7 @@ class GenerationLoop(
             )
             // A sticker send need not be summarized with an additional model request.
             // Mixed batches retain the normal follow-up required by ordinary tools.
-            if (isTerminalStickerBatch(executedTools)) break
+            if (isTerminalStickerBatch(executedTools) || isTerminalBubbleBatch(executedTools)) break
         }
 
     }.flowOn(Dispatchers.IO)
@@ -715,9 +736,13 @@ class GenerationLoop(
         ragRecall: List<MemoryChunk> = emptyList(),
     ) {
         val allowStickerHistory = tools.any { it.name == SEND_STICKER }
+        val allowBubbleHistory = tools.any { it.name == SEND_CHAT_BUBBLES }
         val limitedChat = messages.limitContext(assistant.contextMessageLimit).mapNotNull { source ->
-            source.withoutPrivateStickerContent(allowed = allowStickerHistory)
-                .takeUnless { it.parts.isEmpty() && source.parts.isNotEmpty() }
+            val request = source.withoutPrivateStickerContent(allowed = allowStickerHistory)
+            val parts = request.parts.filterNot {
+                it is UIMessagePart.Tool && nativeBubbleTool(it) && (!allowBubbleHistory || it.bubblesSucceeded())
+            }
+            request.copy(parts = parts).takeUnless { it.parts.isEmpty() && source.parts.isNotEmpty() }
         }
         // 酒馆模式：请求中只保留原版酒馆的上下文构成（角色卡/世界书/示例消息/作者注释）
         val tavernMode = settings.huadengSettings.enableTavernMode
@@ -1368,7 +1393,7 @@ private suspend fun executeToolCall(
     toolsInternal: List<Tool>,
     json: kotlinx.serialization.json.Json,
 ): UIMessagePart.Tool {
-    if (nativeStickerTool(tool) && tool.approvalState is ToolApprovalState.Denied) {
+    if ((nativeStickerTool(tool) || nativeBubbleTool(tool)) && tool.approvalState is ToolApprovalState.Denied) {
         return tool.copy(output = stickerFailure())
     }
     return when (tool.approvalState) {
@@ -1407,7 +1432,7 @@ private suspend fun executeToolCall(
             }.getOrElse {
                 error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}")
             }
-            if (!nativeStickerTool(tool)) {
+            if (!nativeStickerTool(tool) && !nativeBubbleTool(tool)) {
                 Log.i(TAG, "generateText: executing tool ${toolDef.name} with args: $args")
             }
 
@@ -1429,8 +1454,8 @@ private fun addToolResult(
 ) {
     result.onSuccess { executedTools.add(it) }
         .onFailure {
-            if (nativeStickerTool(tool)) {
-                Log.w(TAG, "Local sticker tool failed: ${it.javaClass.simpleName}")
+            if (nativeStickerTool(tool) || nativeBubbleTool(tool)) {
+                Log.w(TAG, "Local chat presentation tool failed: ${it.javaClass.simpleName}")
                 executedTools.add(tool.copy(output = stickerFailure()))
                 return
             }

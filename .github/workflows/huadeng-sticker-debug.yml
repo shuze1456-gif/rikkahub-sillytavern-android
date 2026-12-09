@@ -144,10 +144,10 @@ jobs:
           assert not (skipped - old_skips), "New skipped tests"
           sticker_debug = [case for case, values in current.items()
                            if case[0].endswith("/testDebugUnitTest")
-                           and case[1].rsplit(".", 1)[-1] in {"LocalStickerToolsTest", "StickerStorageTest"}
+                           and case[1].rsplit(".", 1)[-1] in {"LocalStickerToolsTest", "StickerStorageTest", "ChatBubbleToolTest"}
                            and values == ["passed"]]
-          assert len(sticker_debug) == 15, sticker_debug
-          print(f"All 15 Debug sticker tests passed. {len(failed)} existing failures matched the baseline.")
+          assert len(sticker_debug) == 20, sticker_debug
+          print(f"All 20 Debug sticker and bubble tests passed. {len(failed)} existing failures matched the baseline.")
           print("The repository suite remains failed; any Debug APK is for device testing only.")
           PYPARITY
       - name: Build debug APK

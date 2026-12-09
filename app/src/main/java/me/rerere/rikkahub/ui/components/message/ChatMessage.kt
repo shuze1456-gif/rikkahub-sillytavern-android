@@ -79,6 +79,9 @@ import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.tools.bubbleToolIsSilent
+import me.rerere.rikkahub.data.ai.tools.isChatBubbleText
+import me.rerere.rikkahub.data.ai.tools.nativeBubbleTool
 import me.rerere.rikkahub.data.ai.tools.nativeStickerTool
 import me.rerere.rikkahub.data.ai.tools.stickerHasNoVisibleContent
 import me.rerere.rikkahub.data.model.Assistant
@@ -157,8 +160,10 @@ fun ChatMessage(
     renderCards: Boolean = true,
 ) {
     val message = node.messages[node.selectIndex]
-    if (message.parts.any { it is UIMessagePart.Tool && nativeStickerTool(it) } &&
-        message.parts.filterNot { it is UIMessagePart.Tool && it.stickerHasNoVisibleContent() }.isEmptyUIMessage()
+    if (message.parts.any { it is UIMessagePart.Tool && (nativeStickerTool(it) || nativeBubbleTool(it)) } &&
+        message.parts.filterNot {
+            it is UIMessagePart.Tool && (it.stickerHasNoVisibleContent() || it.bubbleToolIsSilent())
+        }.isEmptyUIMessage()
     ) return
     val settings = LocalSettings.current.displaySetting
     val chatFontFamily = LocalChatFontFamily.current ?: rememberChatFontFamily(settings)
@@ -545,7 +550,7 @@ private fun MessagePartsBlock(
                                     }
                                 }
                             } else {
-                                if (settings.displaySetting.showAssistantBubble) {
+                                if (settings.displaySetting.showAssistantBubble || part.isChatBubbleText()) {
                                     val materialMode = LocalMaterialMode.current
                                     val isGlassBubble = materialMode.isGlass
                                     val assistantBubbleColor = customBubbleColor(
@@ -683,9 +688,12 @@ private fun MessagePartsBlock(
                     }
 
                     is UIMessagePart.Tool -> {
-                        if (nativeStickerTool(part) && part.isExecuted) {
+                        if ((nativeStickerTool(part) || nativeBubbleTool(part)) && part.isExecuted) {
                             Text(
-                                text = stringResource(R.string.local_stickers_send_failed),
+                                text = stringResource(
+                                    if (nativeBubbleTool(part)) R.string.local_chat_bubbles_failed
+                                    else R.string.local_stickers_send_failed,
+                                ),
                                 color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall,
                             )

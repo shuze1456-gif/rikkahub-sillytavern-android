@@ -107,7 +107,7 @@ internal fun stickerTools(
     ),
 )
 
-private fun validStickerId(id: String): Boolean =
+internal fun validStickerId(id: String): Boolean =
     id.length == 36 && runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false)
 
 /** Move the local image out of the model tool result into the rendered message exactly once. */

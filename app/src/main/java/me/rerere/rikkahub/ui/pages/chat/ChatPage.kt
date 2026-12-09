@@ -485,6 +485,13 @@ private fun ChatPageContent(
                     })
                 }
                 Text(stringResource(R.string.local_stickers_permission_explanation))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.local_chat_bubbles_toggle), Modifier.weight(1f))
+                    Switch(checked = grants.splitReplies, onCheckedChange = { value ->
+                        changePermission { permissions.setSplitReplies(value) }
+                    })
+                }
+                Text(stringResource(R.string.local_chat_bubbles_explanation))
             },
         )
     }

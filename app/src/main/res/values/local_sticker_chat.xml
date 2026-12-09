@@ -6,4 +6,7 @@
     <string name="local_stickers_permission_explanation">Both switches must be on. Only sticker metadata is sent to the model.</string>
     <string name="local_stickers_permission_failed">Could not save sticker permissions</string>
     <string name="local_stickers_send_failed">Could not use the local sticker</string>
+    <string name="local_chat_bubbles_toggle">Allow AI to reply in multiple bubbles</string>
+    <string name="local_chat_bubbles_explanation">Available in regular chats with a tool-capable model. The AI can arrange one reply into several bubbles; line breaks do not split messages.</string>
+    <string name="local_chat_bubbles_failed">Could not send these chat bubbles.</string>
 </resources>
