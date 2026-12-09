@@ -86,7 +86,7 @@ internal fun stickerTools(
     ),
     Tool(
         name = SEND_STICKER,
-        description = "Send one local sticker to the current chat by ID. Choose only a sticker whose description and other metadata fit the current context; if none fits, do not send a sticker. Returns success or failure.",
+        description = "Send one local sticker to the current chat by ID. Use the name, group, tags and description to choose a sticker that fits the current context; if none fits, do not send a sticker. Returns success or failure.",
         parameters = {
             InputSchema.Obj(
                 buildJsonObject {

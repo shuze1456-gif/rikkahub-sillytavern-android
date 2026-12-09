@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ fun StickerPickerSheet(
     val library by repository.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var managing by remember { mutableStateOf(false) }
+    var pendingOnly by remember { mutableStateOf(false) }
     var selectedGroup by remember { mutableStateOf<String?>(null) }
     var groupDialog by remember { mutableStateOf(false) }
     var groupTarget by remember { mutableStateOf<StickerGroup?>(null) }
@@ -107,11 +109,8 @@ fun StickerPickerSheet(
     }
 
     val selected = library.groups.firstOrNull { it.id == selectedGroup }
-    val visible = when (selectedGroup) {
-        null -> library.stickers
-        UNGROUPED -> library.stickers.filter { it.groupId == null }
-        else -> library.stickers.filter { it.groupId == selectedGroup }
-    }
+    val grouped = stickersInGroup(library.stickers, selectedGroup)
+    val visible = if (managing && pendingOnly) grouped.filterNot { it.hasAiDescription } else grouped
 
     ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }) {
         LazyColumn(
@@ -163,6 +162,14 @@ fun StickerPickerSheet(
                 }
             }
             if (managing) {
+                item {
+                    FilterChip(
+                        selected = pendingOnly,
+                        onClick = { pendingOnly = !pendingOnly },
+                        enabled = !busy,
+                        label = { Text(stringResource(R.string.local_stickers_pending_filter)) },
+                    )
+                }
                 item { permissions() }
                 item {
                     TextButton(
@@ -195,13 +202,20 @@ fun StickerPickerSheet(
             }
             notice?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.primary) } }
             if (busy) item { Text(stringResource(R.string.local_stickers_working)) }
-            if (visible.isEmpty()) item { Text(stringResource(R.string.local_stickers_empty)) }
+            if (visible.isEmpty()) item {
+                Text(stringResource(
+                    if (managing && pendingOnly) R.string.local_stickers_pending_empty else R.string.local_stickers_empty,
+                ))
+            }
 
             items(visible, key = { it.id }) { sticker ->
                 Column {
                     Row(
                         Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                            if (managing) editing = sticker else onSelect(sticker.id)
+                            if (managing) {
+                                notice = null
+                                editing = sticker
+                            } else onSelect(sticker.id)
                         }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -209,7 +223,7 @@ fun StickerPickerSheet(
                         StickerPreview(repository, sticker, Modifier.size(58.dp))
                         Column {
                             Text(sticker.name, style = MaterialTheme.typography.titleSmall)
-                            if (sticker.description.isNotBlank()) {
+                            if (sticker.hasAiDescription) {
                                 Text(sticker.description, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                             } else {
                                 Text(
@@ -225,7 +239,10 @@ fun StickerPickerSheet(
                     }
                     if (managing) {
                         Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            TextButton(onClick = { editing = sticker }, enabled = !busy) {
+                            TextButton(onClick = {
+                                notice = null
+                                editing = sticker
+                            }, enabled = !busy) {
                                 Text(stringResource(R.string.local_stickers_edit))
                             }
                             TextButton(onClick = { operate { repository.sortSticker(sticker.id, -1) } }, enabled = !busy) {
@@ -303,11 +320,32 @@ fun StickerPickerSheet(
         )
     }
     editing?.let { sticker ->
-        EditStickerDialog(repository, sticker, library.groups, onDismiss = { editing = null }) { name, description, tags, group ->
-            editing = null
-            operate { repository.updateSticker(sticker.id, name, description, tags, group) }
+        key(sticker.id) {
+            val next = nextPendingSticker(grouped, sticker.id)
+            EditStickerDialog(
+                repository, sticker, library.groups,
+                canAdvance = next != null,
+                busy = busy,
+                error = notice,
+                onDismiss = { if (!busy) editing = null },
+            ) { name, description, tags, group, advance ->
+                operate {
+                    repository.updateSticker(sticker.id, name, description, tags, group)
+                    val updated = stickersInGroup(repository.state.value.stickers, selectedGroup)
+                    editing = if (advance) {
+                        updated.firstOrNull { it.id == next?.id && !it.hasAiDescription }
+                            ?: nextPendingSticker(updated, sticker.id)
+                    } else null
+                }
+            }
         }
     }
+}
+
+private fun stickersInGroup(stickers: List<Sticker>, group: String?): List<Sticker> = when (group) {
+    null -> stickers
+    UNGROUPED -> stickers.filter { it.groupId == null }
+    else -> stickers.filter { it.groupId == group }
 }
 
 @Composable
@@ -334,14 +372,18 @@ private fun EditStickerDialog(
     repository: StickerRepository,
     sticker: Sticker,
     groups: List<StickerGroup>,
+    canAdvance: Boolean,
+    busy: Boolean,
+    error: String?,
     onDismiss: () -> Unit,
-    onSave: (String, String, List<String>, String?) -> Unit,
+    onSave: (String, String, List<String>, String?, Boolean) -> Unit,
 ) {
     var name by remember(sticker.id) { mutableStateOf(sticker.name) }
     var description by remember(sticker.id) { mutableStateOf(sticker.description) }
     var tags by remember(sticker.id) { mutableStateOf(sticker.tags.joinToString(", ")) }
     var selectedGroup by remember(sticker.id) { mutableStateOf(sticker.groupId) }
     var chooseGroup by remember { mutableStateOf(false) }
+    fun save(advance: Boolean) = onSave(name, description, tags.split(',', '，'), selectedGroup, advance)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -349,6 +391,10 @@ private fun EditStickerDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StickerPreview(repository, sticker, Modifier.size(110.dp).align(Alignment.CenterHorizontally))
+                if (!sticker.hasAiDescription) {
+                    Text(stringResource(R.string.local_stickers_description_pending))
+                }
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(80) },
@@ -401,11 +447,18 @@ private fun EditStickerDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank(),
-                onClick = { onSave(name, description, tags.split(',', '，'), selectedGroup) },
+                enabled = name.isNotBlank() && !busy,
+                onClick = { save(false) },
             ) { Text(stringResource(R.string.local_stickers_save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.local_stickers_cancel)) } },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.local_stickers_cancel)) }
+            if (canAdvance) {
+                TextButton(onClick = { save(true) }, enabled = name.isNotBlank() && !busy) {
+                    Text(stringResource(R.string.local_stickers_save_next_pending))
+                }
+            }
+        },
     )
 }
 

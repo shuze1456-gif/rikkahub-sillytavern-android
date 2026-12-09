@@ -15,8 +15,10 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.sticker.StickerGrants
 import me.rerere.rikkahub.data.sticker.StickerFormat
 import me.rerere.rikkahub.data.sticker.StickerStorage
+import me.rerere.rikkahub.ui.pages.sticker.nextPendingSticker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -100,7 +102,10 @@ class LocalStickerToolsTest {
 
         val description = "小猫举爪挥手，表示打招呼，不是告别。" + "语义补充".repeat(40)
         storage.updateSticker(imported.id, "小猫挥爪", description, listOf("猫", "你好"), group.id)
+        val immediate = list.execute(empty)
+        assertTrue(send.execute(args).contains(image))
         storage = StickerStorage(root).apply { load() }
+        assertEquals(immediate, list.execute(empty))
         val result = list.execute(empty).single() as UIMessagePart.Text
         val expected = buildJsonObject {
             put("stickers", buildJsonArray {
@@ -132,10 +137,12 @@ class LocalStickerToolsTest {
     @Test
     fun catalogPagesContainOnlyDescribedExistingStickersAndHaveNoSpuriousCursor() = runBlocking {
         val storage = StickerStorage(temp.newFolder()).apply { load() }
-        repeat(14) { index ->
+        val available = mutableListOf<String>()
+        repeat(19) { index ->
             val item = storage.importSticker("image.png", null, { byteArrayOf(1).inputStream() }) { StickerFormat.Png }
+            if (index % 4 == 0) return@repeat // Imported by the user, but not described.
             storage.updateSticker(item.id, "表情 $index", "描述 $index", emptyList(), null)
-            if (index == 0) storage.forSend(item.id).first.delete()
+            if (index == 1) storage.forSend(item.id).first.delete() else available += item.id
         }
         val list = stickerTools({ cursor -> stickerListResult(storage.snapshotForAi(), cursor) }, { null })
             .single { it.name == LIST_STICKERS }
@@ -145,11 +152,38 @@ class LocalStickerToolsTest {
         assertEquals(12, first.getValue("stickers").jsonArray.size)
         val cursor = first.getValue("next_after_id").jsonPrimitive.content
         val second = page(buildJsonObject { put("after_id", cursor) })
-        val remaining = second.getValue("stickers").jsonArray.single().jsonObject
-        assertTrue(remaining.getValue("id").jsonPrimitive.content > cursor)
-        assertEquals("Ungrouped", remaining.getValue("group").jsonPrimitive.content)
+        val rows = first.getValue("stickers").jsonArray + second.getValue("stickers").jsonArray
+        assertEquals(available.sorted(), rows.map { it.jsonObject.getValue("id").jsonPrimitive.content })
+        assertTrue(rows.all { it.jsonObject.getValue("group").jsonPrimitive.content == "Ungrouped" })
         assertFalse(second.containsKey("next_after_id"))
         assertEquals(stickerFailure(), list.execute(buildJsonObject { put("after_id", "../invalid") }))
+    }
+
+    @Test
+    fun reloadPreservesPendingAndCompletedDescriptionsInTheSameLibrary() {
+        val root = temp.newFolder()
+        val storage = StickerStorage(root).apply { load() }
+        val pending = storage.importSticker("old-filename.png", null, { byteArrayOf(1).inputStream() }) { StickerFormat.Png }
+        val complete = storage.importSticker("another.png", null, { byteArrayOf(2).inputStream() }) { StickerFormat.Png }
+        storage.updateSticker(complete.id, "小狗", "开心地摇尾巴", listOf("开心"), null)
+
+        val restored = StickerStorage(root).apply { load() }
+        assertEquals(listOf(pending.id), restored.state.stickers.filterNot { it.hasAiDescription }.map { it.id })
+        assertEquals(storage.snapshotForAi(), restored.snapshotForAi())
+        assertEquals(listOf(complete.id), restored.snapshotForAi().stickers.map { it.id })
+        assertTrue(restored.forSend(pending.id).first.isFile)
+        assertNull(restored.forAiSend(pending.id))
+    }
+
+    @Test
+    fun annotationQueueSkipsCompletedItemsAndWrapsWithinTheDisplayedGroup() {
+        val storage = StickerStorage(temp.newFolder()).apply { load() }
+        val all = List(4) { storage.importSticker("image.png", null, { byteArrayOf(1).inputStream() }) { StickerFormat.Png } }
+        storage.updateSticker(all[1].id, "已填写", "描述", emptyList(), null)
+        val visible = storage.state.stickers.take(3)
+        assertEquals(all[2].id, nextPendingSticker(visible, all[0].id)?.id)
+        assertEquals(all[0].id, nextPendingSticker(visible, all[2].id)?.id)
+        assertNull(nextPendingSticker(visible.take(2), all[0].id))
     }
 
     @Test

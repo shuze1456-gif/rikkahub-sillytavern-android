@@ -27,4 +27,7 @@
     <string name="local_stickers_description_hint">Describe what the image shows or means, e.g. “a kitten waving hello”. Leave blank for manual sending only. When authorized, the chat model receives this description as text.</string>
     <string name="local_stickers_tags">Tags, separated by commas (optional)</string>
     <string name="local_stickers_group_label">Group: %1$s</string>
+    <string name="local_stickers_pending_filter">Only show stickers needing descriptions</string>
+    <string name="local_stickers_pending_empty">No stickers need descriptions in this view.</string>
+    <string name="local_stickers_save_next_pending">Save and edit next</string>
 </resources>
