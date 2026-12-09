@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_stickers_open">本地表情包</string>
+    <string name="local_stickers_allow_global">允许 AI 主动发送表情（全局）</string>
+    <string name="local_stickers_allow_assistant">允许 AI 主动发送表情：%1$s</string>
+    <string name="local_stickers_permission_explanation">两个开关都开启才生效。模型只能收到表情的文字信息。</string>
+    <string name="local_stickers_permission_failed">无法保存表情包授权</string>
+    <string name="local_stickers_send_failed">无法使用本地表情包</string>
+    <string name="local_chat_bubbles_toggle">允许 AI 分多条气泡回复</string>
+    <string name="local_chat_bubbles_explanation">仅工具兼容的普通聊天可用。AI 可以把同一轮回复分成几条气泡，不会按换行自动拆分。</string>
+    <string name="local_chat_bubbles_failed">未能发送这组气泡。</string>
+</resources>

@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
+import androidx.compose.material3.Switch
+import kotlinx.coroutines.CancellationException
 import me.rerere.ai.provider.ModelAbility
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -76,6 +78,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.rikkahub.data.sticker.StickerPermissions
+import me.rerere.rikkahub.data.sticker.StickerRepository
+import me.rerere.rikkahub.ui.pages.sticker.StickerPickerSheet
 import me.rerere.ui.toast.ToastType
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -429,6 +434,67 @@ private fun ChatPageContent(
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
+    var showStickerSheet by remember { mutableStateOf(false) }
+    if (showStickerSheet) {
+        val repository: StickerRepository = koinInject()
+        val permissions: StickerPermissions = koinInject()
+        val grants by permissions.state.collectAsStateWithLifecycle()
+        val assistantId = assistant.id.toString()
+        LaunchedEffect(permissions) { permissions.load() }
+        fun changePermission(change: suspend () -> Unit) {
+            scope.launch {
+                try {
+                    change()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    toaster.show(context.getString(R.string.local_stickers_permission_failed), type = ToastType.Error)
+                }
+            }
+        }
+        StickerPickerSheet(
+            repository = repository,
+            onDismiss = { showStickerSheet = false },
+            onSelect = { id ->
+                showStickerSheet = false
+                scope.launch {
+                    try {
+                        if (!vm.sendManualSticker(id)) error("Sticker not sent")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        toaster.show(context.getString(R.string.local_stickers_send_failed), type = ToastType.Error)
+                    }
+                }
+            },
+            permissions = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.local_stickers_allow_global), Modifier.weight(1f))
+                    Switch(checked = grants.enabled, onCheckedChange = { value ->
+                        changePermission { permissions.setGlobal(value) }
+                    })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.local_stickers_allow_assistant,
+                            assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }),
+                        Modifier.weight(1f),
+                    )
+                    Switch(checked = assistantId in grants.assistants, onCheckedChange = { value ->
+                        changePermission { permissions.setAssistant(assistantId, value) }
+                    })
+                }
+                Text(stringResource(R.string.local_stickers_permission_explanation))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.local_chat_bubbles_toggle), Modifier.weight(1f))
+                    Switch(checked = grants.splitReplies, onCheckedChange = { value ->
+                        changePermission { permissions.setSplitReplies(value) }
+                    })
+                }
+                Text(stringResource(R.string.local_chat_bubbles_explanation))
+            },
+        )
+    }
     val attachmentPickerActions = rememberChatAttachmentPickerActions(
         inputState = inputState,
         setting = setting,
@@ -757,6 +823,7 @@ private fun ChatPageContent(
                     hasFrontendCard = frontendCardPreferredNow,
                     proxyMenu = proxyMenu,
                     onProxyMenuHandled = { proxyMenu = null },
+                    onStickerClick = { showStickerSheet = true },
                     onStartVoiceMode = onStartVoiceMode,
                     voiceState = voiceState,
                     onStopVoiceMode = vm.voiceSession::stop,

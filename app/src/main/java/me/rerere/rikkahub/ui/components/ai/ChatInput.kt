@@ -103,6 +103,7 @@ import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Fullscreen
+import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.Package01
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
@@ -185,6 +186,7 @@ fun ChatInput(
     onStartVoiceMode: (() -> Unit)? = null,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
+    onStickerClick: (() -> Unit)? = null,
 ) {
     val toaster = LocalToaster.current
     val skillManager: SkillManager = koinInject()
@@ -506,6 +508,11 @@ fun ChatInput(
 
                             }
 
+                            if (onStickerClick != null) {
+                                ActionIconButton(onClick = onStickerClick) {
+                                    Icon(HugeIcons.Image02, stringResource(R.string.local_stickers_open))
+                                }
+                            }
                             if (!settings.displaySetting.hideMoreButton) {
                                 LaunchedEffect(proxyMenu) {
                                     if (proxyMenu == "more") {

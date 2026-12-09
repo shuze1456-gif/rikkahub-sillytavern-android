@@ -26,6 +26,8 @@ import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.files.MediaCreationFiles
+import me.rerere.rikkahub.data.sticker.STICKER_FOLDER
+import me.rerere.rikkahub.data.sticker.isStickerBackupName
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -70,6 +72,7 @@ class BackupManager(
                 }
                 if (includeFiles) {
                     for (folder in ATTACHMENT_FOLDERS) {
+                        if (upstreamCompatible && folder == STICKER_FOLDER) continue
                         val directory = File(context.filesDir, folder)
                         val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
                             directory.walkTopDown().asSequence()
@@ -77,6 +80,7 @@ class BackupManager(
                             directory.listFiles().orEmpty().asSequence()
                         }
                         for (file in files.filter { it.isFile }) {
+                            if (folder == STICKER_FOLDER && !isStickerBackupName(file.name)) continue
                             currentCoroutineContext().ensureActive()
                             // A media result still being downloaded is incomplete and gets renamed when it finishes.
                             if (folder == FileFolders.MEDIA_CREATION &&
@@ -239,7 +243,7 @@ class BackupManager(
         val relative = name.substringAfter('/')
         require(relative.isNotBlank()) { "Invalid backup attachment: $name" }
         require(folder in NESTED_ATTACHMENT_FOLDERS || '/' !in relative) { "Invalid backup attachment: $name" }
-        return true
+        return folder != STICKER_FOLDER || isStickerBackupName(relative)
     }
 
     /**
@@ -276,7 +280,7 @@ class BackupManager(
         private const val TAG = "BackupManager"
 
         private val ATTACHMENT_FOLDERS =
-            listOf(FileFolders.UPLOAD, FileFolders.SKILLS, FileFolders.FONTS, FileFolders.MEDIA_CREATION)
+            listOf(FileFolders.UPLOAD, FileFolders.SKILLS, FileFolders.FONTS, FileFolders.MEDIA_CREATION, STICKER_FOLDER)
 
         /** Backed up with their subdirectories; the other folders only contain top-level files. */
         private val NESTED_ATTACHMENT_FOLDERS = setOf(FileFolders.SKILLS, FileFolders.MEDIA_CREATION)

@@ -5,6 +5,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.bubbleToolIsSilent
+import me.rerere.rikkahub.data.ai.tools.nativeBubbleTool
+import me.rerere.rikkahub.data.ai.tools.nativeStickerTool
+import me.rerere.rikkahub.data.ai.tools.stickerHasNoVisibleContent
 import me.rerere.rikkahub.utils.JsonInstant
 
 internal const val CHART_DISPLAY_TOOL_NAME = "chart_display"
@@ -61,7 +65,12 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
             }
 
             is UIMessagePart.Tool -> {
-                if (part.isSuccessfulChartDisplay()) {
+                if (part.stickerHasNoVisibleContent() || part.bubbleToolIsSilent()) {
+                    // Persisted for the model; not a visual step.
+                } else if ((nativeStickerTool(part) || nativeBubbleTool(part)) && part.isExecuted) {
+                    flushThinkingSteps()
+                    result.add(MessagePartBlock.ContentBlock(part, index))
+                } else if (part.isSuccessfulChartDisplay()) {
                     flushThinkingSteps()
                     result.add(MessagePartBlock.ChartBlock(part, index))
                 } else {

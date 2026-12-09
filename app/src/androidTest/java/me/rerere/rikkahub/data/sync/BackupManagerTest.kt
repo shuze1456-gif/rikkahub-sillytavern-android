@@ -125,6 +125,31 @@ class BackupManagerTest {
         assertEquals(0, launchCountOf(staged))
     }
 
+    @Test fun nativeBackupRestoresStickerMediaAndManifestWithoutGrantFile() = runBlocking {
+        val stickerDir = File(context.filesDir, "stickers").apply { mkdirs() }
+        val name = "12345678-1234-1234-1234-123456789abc.webp"
+        val file = File(stickerDir, name)
+        val manifest = File(stickerDir, "index.properties")
+        // This test exercises archive wiring, not image decoding.
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        manifest.writeText("version=1\n")
+        File(stickerDir, "partial.tmp").writeText("unfinished")
+        File(context.noBackupFilesDir, "sticker-permissions-v1").writeText("test-device-only")
+        val archive = manager.createBackup(includeDatabase = false, includeFiles = true)
+        ZipFile(archive).use { zip ->
+            assertTrue(zip.getEntry("stickers/$name") != null)
+            assertTrue(zip.getEntry("stickers/index.properties") != null)
+            assertEquals(null, zip.getEntry("stickers/partial.tmp"))
+            assertFalse(zip.entries().asSequence().any { it.name.contains("sticker-permissions") })
+        }
+        stickerDir.deleteRecursively()
+        manager.stageRestore(archive, includeDatabase = false, includeFiles = true)
+        assertTrue(File(context.noBackupFilesDir, "backup-restore/pending/settings.json").delete())
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        assertTrue(file.readBytes().contentEquals(byteArrayOf(1, 2, 3)))
+        assertEquals("version=1\n", manifest.readText())
+    }
+
     private fun launchCountOf(settingsJson: String): Int? =
         JsonInstant.parseToJsonElement(settingsJson).jsonObject["launchCount"]?.jsonPrimitive?.int
 

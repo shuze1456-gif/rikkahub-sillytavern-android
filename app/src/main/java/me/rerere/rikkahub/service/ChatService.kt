@@ -7,10 +7,19 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import me.rerere.rikkahub.data.ai.tools.STICKER_TOOL_NAMES
+import me.rerere.rikkahub.data.ai.tools.SEND_CHAT_BUBBLES
+import me.rerere.rikkahub.data.ai.tools.chatBubbleTool
+import me.rerere.rikkahub.data.ai.tools.localStickerImage
+import me.rerere.rikkahub.data.ai.tools.stickerFailure
+import me.rerere.rikkahub.data.ai.tools.stickerListResult
+import me.rerere.rikkahub.data.ai.tools.stickerTools
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.service.ProactiveMessageService
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.sticker.StickerPermissions
+import me.rerere.rikkahub.data.sticker.StickerRepository
 import org.koin.java.KoinJavaComponent
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
@@ -47,7 +56,6 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -259,7 +267,7 @@ private val outputTransformers by lazy {
     )
 }
 
-class ChatService(
+class ChatService internal constructor(
     private val context: Application,
     private val appScope: AppScope,
     private val appEventBus: AppEventBus,
@@ -276,6 +284,8 @@ class ChatService(
     private val localTools: LocalTools,
     val mcpManager: McpManager,
     private val filesManager: FilesManager,
+    private val stickers: StickerRepository,
+    private val stickerPermissions: StickerPermissions,
     private val skillManager: SkillManager,
     private val folderRepository: FolderRepository,
     private val crossWindowMemoryTransformer: CrossWindowMemoryTransformer,
@@ -683,6 +693,15 @@ class ChatService(
         sessionManager.get(conversationId)?.messageQueue?.resume()
         dispatchNextQueuedMessage(conversationId)
     }
+
+    suspend fun sendManualSticker(conversationId: Uuid, id: String): Boolean =
+        stickers.withStickerForSend(id) { file, sticker ->
+            val uri = filesManager.createChatFilesByByteArrays(
+                listOf(file.readBytes()), file.name, sticker.mimeType,
+            ).single()
+            sendMessage(conversationId, listOf(localStickerImage(uri.toString())), answer = false)
+            true
+        } ?: false
 
     fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true) {
         if (content.isEmptyInputMessage()) return
@@ -1655,12 +1674,15 @@ class ChatService(
                 memories = memoryRepository.getFiles(assistant.memoryId),
                 inputTransformers = buildGenerationInputTransformers(assistant, settings),
                 outputTransformers = outputTransformers,
+                stickerPermission = { stickerPermissions.state.value.allows(assistant.id.toString()) },
+                bubblePermission = { stickerPermissions.state.value.splitReplies },
                 tools = buildGenerationTools(
                     conversation = conversation,
                     assistant = assistant,
                     settings = settings,
                     model = model,
                     useExternalWebSearch = useExternalWebSearch,
+                    includeNativeStickers = generationType in setOf(GenerationType.NORMAL, GenerationType.REGENERATE, GenerationType.SWIPE),
                 ),
             ).onCompletion {
                 // 取消前台服务；通知由 ChatNotificationManager 通过 AppEventBus 消费
@@ -1819,6 +1841,7 @@ class ChatService(
         model: Model,
         useExternalWebSearch: Boolean,
         conversationId: Uuid = conversation.id,
+        includeNativeStickers: Boolean = false,
     ): List<Tool> {
         // ── 生活 / 情侣空间工具 ──
         // 清爽简洁模式开启时不注册娱乐类工具
@@ -1843,7 +1866,7 @@ class ChatService(
                 emptyList()
             }
         }.getOrDefault(emptyList())
-        return buildList {
+        val existingTools = buildList {
             // ── 酒馆模式：只保留最小可用工具面 ──
             // 实现见 buildTavernModeTools：插件工具保留（用户主动安装的能力，
             // 与 App 自带工作流性质不同），其余只留文件/搜索/抓取/计算器，
@@ -1969,6 +1992,47 @@ class ChatService(
                         },
                     )
                 )
+            }
+        }.filterNot { it.name in STICKER_TOOL_NAMES || it.name == SEND_CHAT_BUBBLES }
+        if (!includeNativeStickers || ModelAbility.TOOL !in model.abilities ||
+            settings.huadengSettings.enableTavernMode
+        ) return existingTools
+
+        val assistantId = assistant.id.toString()
+        stickerPermissions.load()
+        fun granted() = stickerPermissions.state.value.allows(assistantId)
+        fun splitEnabled() = stickerPermissions.state.value.splitReplies
+        suspend fun sendAuthorizedSticker(id: String, enabled: () -> Boolean): UIMessagePart.Image? {
+            fun permitted() = enabled() && granted()
+            if (!permitted()) return null
+            return stickers.withAiStickerForSend(id) { file, sticker ->
+                if (!permitted()) return@withAiStickerForSend null
+                val uri = filesManager.createChatFilesByByteArrays(
+                    listOf(file.readBytes()), file.name, sticker.mimeType,
+                ).single()
+                if (permitted()) localStickerImage(uri.toString())
+                else {
+                    filesManager.deleteChatFiles(listOf(uri))
+                    null
+                }
+            }
+        }
+
+        return buildList {
+            addAll(existingTools)
+            if (granted()) addAll(stickerTools(
+                list = { cursor ->
+                    if (!granted()) stickerFailure() else {
+                        val snapshot = stickers.listForAi()
+                        if (!granted()) stickerFailure() else stickerListResult(snapshot, cursor)
+                    }
+                },
+                send = { id -> sendAuthorizedSticker(id) { true } },
+            ))
+            if (splitEnabled()) {
+                val send: (suspend (String) -> UIMessagePart.Image?)? =
+                    if (granted()) { id -> sendAuthorizedSticker(id, ::splitEnabled) } else null
+                add(chatBubbleTool(::splitEnabled, send))
             }
         }
     }

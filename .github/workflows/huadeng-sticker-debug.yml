@@ -1,0 +1,236 @@
+name: Huadeng stickers debug
+
+on:
+  push:
+    branches:
+      - feature/huadeng-local-stickers
+
+permissions:
+  contents: read
+
+concurrency:
+  group: huadeng-sticker-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.repository == 'shuze1456-gif/rikkahub-sillytavern-android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+          run_install: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Match gradle-wrapper.properties; use the official Gradle distribution on the runner.
+          gradle-version: '9.6.0'
+          cache-read-only: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          cmdline-tools-version: "17093898"
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-37.0"
+      - uses: ./.github/actions/setup-android-native
+      - name: Install web dependencies from lockfile
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - name: Verify Release signing guard rejects missing and wrong credentials
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          mkdir -p signing-guard-logs
+          check_rejected() {
+            local label="$1" task="$2"
+            local log="signing-guard-logs/$label-${task##*:}.log"
+            if gradle --no-daemon --no-configuration-cache --console=plain --dry-run "$task" >"$log" 2>&1; then
+              echo "::error::$task was accepted with $label release credentials"
+              return 1
+            fi
+            if ! grep -F '签名口令推导出的因子与 libhdguard.so 内置值不一致' "$log"; then
+              cat "$log"
+              echo "::error::$task failed for the wrong reason"
+              return 1
+            fi
+          }
+          for task in assembleRelease bundleRelease packageRelease packageReleaseBundle signReleaseBundle signingReport buildAll; do
+            check_rejected missing ":app:$task"
+          done
+          trap 'rm -f local.properties' EXIT
+          python3 -c 'import secrets; print("keyPassword=NonSecretNegativeTest-"+secrets.token_hex(16))' >local.properties
+          check_rejected wrong :app:assembleRelease
+          check_rejected wrong :app:bundleRelease
+      - name: Run repository unit tests
+        id: repository-tests
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace --console=plain test 2>&1 | tee huadeng-test.log
+      - name: Compare tests with the unchanged Huadeng source baseline
+        id: test-parity
+        if: failure() && steps.repository-tests.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          base=e5006f36cf50451c1598f922cc0eacca40b04ac6
+          git fetch --no-tags --depth=1 origin "$base"
+          refdir="$RUNNER_TEMP/huadeng-reference"
+          git worktree add --detach "$refdir" "$base"
+          # Only the independently authorized build guard is needed to get to tests.
+          cp app/build.gradle.kts "$refdir/app/build.gradle.kts"
+          (cd "$refdir/web-ui"; pnpm install --frozen-lockfile)
+          set +e
+          gradle --no-daemon --stacktrace --console=plain --continue test 2>&1 | tee huadeng-test-continue.log
+          candidate_exit=${PIPESTATUS[0]}
+          (cd "$refdir"; gradle --no-daemon --stacktrace --console=plain --continue test) 2>&1 | tee huadeng-baseline-test.log
+          baseline_exit=${PIPESTATUS[0]}
+          set -e
+          printf '%s\n' "$baseline_exit" >huadeng-baseline-exit.txt
+          tar -czf huadeng-baseline-junit.tar.gz --null -C "$refdir" -T <(
+            cd "$refdir"
+            find . -path '*/build/test-results/*' -name 'TEST-*.xml' -print0
+          )
+          test "$candidate_exit" -ne 0
+          test "$baseline_exit" -ne 0
+          REFERENCE_DIR="$refdir" python3 - <<'PYPARITY' | tee huadeng-test-parity.log
+          from pathlib import Path
+          import os, re
+          from xml.etree import ElementTree as ET
+
+          def failed_tasks(log):
+              return set(re.findall(r"(?m)^> Task (:[\w:.-]+) FAILED\s*$", Path(log).read_text()))
+
+          def results(root):
+              root = Path(root)
+              records = {}
+              for file in root.glob("**/build/test-results/**/TEST-*.xml"):
+                  suite = ET.parse(file)
+                  group = file.parent.relative_to(root).as_posix()
+                  for case in suite.iter("testcase"):
+                      key = (group, case.get("classname"), case.get("name"))
+                      cases = records.setdefault(key, [])
+                      cases.append("failed" if case.find("failure") is not None or case.find("error") is not None
+                                   else "skipped" if case.find("skipped") is not None else "passed")
+              return records
+
+          current_tasks = failed_tasks("huadeng-test-continue.log")
+          base_tasks = failed_tasks("huadeng-baseline-test.log")
+          assert current_tasks and current_tasks == base_tasks, (current_tasks, base_tasks)
+          assert all(re.fullmatch(r":[\w:.-]+:test\w*UnitTest", task) for task in current_tasks), current_tasks
+          current = results(".")
+          baseline = results(os.environ["REFERENCE_DIR"])
+          assert current and baseline, "Missing JUnit results"
+          assert not (baseline.keys() - current.keys()), "Existing tests disappeared"
+          failed = {key for key, cases in current.items() if "failed" in cases}
+          old_failures = {key for key, cases in baseline.items() if "failed" in cases}
+          assert failed and failed == old_failures, (failed - old_failures, old_failures - failed)
+          skipped = {key for key, cases in current.items() if "skipped" in cases}
+          old_skips = {key for key, cases in baseline.items() if "skipped" in cases}
+          assert not (skipped - old_skips), "New skipped tests"
+          sticker_debug = [case for case, values in current.items()
+                           if case[0].endswith("/testDebugUnitTest")
+                           and case[1].rsplit(".", 1)[-1] in {"LocalStickerToolsTest", "StickerStorageTest", "ChatBubbleToolTest"}
+                           and values == ["passed"]]
+          assert len(sticker_debug) == 20, sticker_debug
+          print(f"All 20 Debug sticker and bubble tests passed. {len(failed)} existing failures matched the baseline.")
+          print("The repository suite remains failed; any Debug APK is for device testing only.")
+          PYPARITY
+      - name: Build debug APK
+        id: build-debug
+        if: "!cancelled() && (steps.repository-tests.outcome == 'success' || steps.test-parity.outcome == 'success')"
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace --console=plain :app:assembleDebug 2>&1 | tee huadeng-assemble.log
+      - name: Verify debug APK
+        id: verify-debug
+        if: "!cancelled() && steps.build-debug.outcome == 'success'"
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find app/build/outputs/apk/debug -type f -name '*.apk')
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "::error::No debug APK produced"
+            exit 1
+          fi
+          signer=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -x "$signer"
+          for apk in "${apks[@]}"; do
+            verification=$("$signer" verify --verbose --print-certs "$apk")
+            printf '%s\n' "$verification"
+            grep -E '^(Signer #1|V[0-9]+([.][0-9]+)? Signer):? certificate DN: (.*,[[:space:]]*)?CN=Android Debug([[:space:]]*,.*)?$' <<<"$verification"
+            (cd "$(dirname "$apk")"; sha256sum "$(basename "$apk")" | tee "$(basename "$apk").sha256")
+          done
+      - name: Inspect APK contents
+        id: inspect-debug
+        if: "!cancelled() && steps.verify-debug.outcome == 'success'"
+        run: |
+          python3 - <<'PYAPK'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import io
+          import re
+
+          prohibited_name = re.compile(
+              r"(?i)(?:^|/)(?:local\.properties|signing\.properties|settings\.json|"
+              r"sticker-permissions-v1|app\.key|rika?ka?_hub(?:[-.][^/]*)?|"
+              r"(?:test|fixture)[-_]stickers?|[^/]+\.(?:jks|keystore|p12|pfx))$"
+          )
+          private_pem = re.compile(rb"-----BEGIN ([A-Z ]*PRIVATE KEY)-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n){2,}-----END \1-----")
+          def inspect(z, prefix="", depth=0):
+              for entry in z.infolist():
+                  if entry.is_dir():
+                      continue
+                  name = entry.filename
+                  if prohibited_name.search(name):
+                      raise SystemExit(f"Unexpected private or fixture filename in APK: {prefix}{name}")
+                  data = z.read(entry)
+                  if private_pem.search(data):
+                      raise SystemExit(f"Unexpected PEM private-key marker in APK: {prefix}{name}")
+                  if depth < 1 and name.endswith((".imy", ".zip")) and data.startswith(b"PK"):
+                      with ZipFile(io.BytesIO(data)) as nested:
+                          inspect(nested, prefix=f"{name}/", depth=depth+1)
+
+          apks = sorted(Path("app/build/outputs/apk/debug").rglob("*.apk"))
+          assert apks, "No APK to inspect"
+          for apk in apks:
+              with ZipFile(apk) as archive:
+                  inspect(archive)
+              print(f"APK archive inspection passed: {apk.name}")
+          PYAPK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: huadeng-sticker-build-diagnostics
+          if-no-files-found: ignore
+          path: |
+            huadeng-test.log
+            huadeng-test-continue.log
+            huadeng-test-parity.log
+            huadeng-baseline-test.log
+            huadeng-baseline-exit.txt
+            huadeng-baseline-junit.tar.gz
+            huadeng-assemble.log
+            signing-guard-logs/*.log
+            **/build/test-results/**/TEST-*.xml
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.inspect-debug.outcome == 'success'"
+        with:
+          name: huadeng-stickers-debug-test-apk
+          if-no-files-found: error
+          path: |
+            app/build/outputs/apk/debug/**/*.apk
+            app/build/outputs/apk/debug/**/*.apk.sha256

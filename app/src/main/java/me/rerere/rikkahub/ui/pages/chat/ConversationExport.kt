@@ -59,6 +59,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.mutableStateListOf
 import androidx.navigation3.runtime.NavKey
+import me.rerere.rikkahub.data.ai.tools.isChatBubbleText
+import me.rerere.rikkahub.data.ai.tools.nativeBubbleTool
+import me.rerere.rikkahub.data.ai.tools.nativeStickerTool
 import me.rerere.rikkahub.ui.context.Navigator
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -295,6 +298,7 @@ private fun exportToMarkdown(
                     }
 
                     is UIMessagePart.Tool -> {
+                        if (nativeStickerTool(part) || nativeBubbleTool(part)) return@forEach
                         append("**Tool**: `${part.toolName}`")
                         appendLine()
                         if (part.toolCallId.isNotBlank()) {
@@ -611,7 +615,7 @@ private fun ExportedChatMessage(
                                                 )
                                             }
                                         } else {
-                                            if (settings.displaySetting.showAssistantBubble) {
+                                            if (settings.displaySetting.showAssistantBubble || part.isChatBubbleText()) {
                                                 Card(
                                                     shape = MaterialTheme.shapes.medium,
                                                     colors = CardDefaults.cardColors(
